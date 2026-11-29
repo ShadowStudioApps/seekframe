@@ -115,6 +115,48 @@ def safe_rel_folder(text):
         parts.append(p)
     return os.path.join(*parts) if parts else ''
 
+_CHANNEL = re.compile(r'^\s*CHANNEL\s*:\s*(.+?)\s*$', re.I | re.M)
+
+def scene_metadata(scene_path):
+    """metadata.txt next to the scene (the episode folder: full scene, -short scene, thumbnails, metadata.txt), or None."""
+    p = os.path.join(os.path.dirname(os.path.abspath(scene_path)), 'metadata.txt')
+    return p if os.path.isfile(p) else None
+
+def scene_channel(scene_path):
+    """3.39: CHANNEL: <name> in the metadata.txt next to the scene -> a Windows-safe folder name ('' when none). The render
+    then goes to <Save to>/<channel>/<scene name>/ whatever Folder says, and its thumbnails + metadata.txt are copied there."""
+    p = scene_metadata(scene_path)
+    if not p: return ''
+    try:
+        with open(p, encoding='utf-8-sig', errors='replace') as fh: m = _CHANNEL.search(fh.read(200000))
+    except OSError: return ''
+    return safe_rel_folder(re.sub(r'[\\/]+', ' ', m.group(1).strip('"\''))) if m else ''
+
+def channel_files(scene_path):
+    """What a CHANNEL: render copies next to its mp4s: <name>_thumb_v*.jpg/.png next to the scene (name without the Short
+    marker, so the -short scene brings the same ones) and that metadata.txt."""
+    folder = os.path.dirname(os.path.abspath(scene_path)); name = strip_short_marker(scene_folder_name(scene_path))
+    pat = re.compile(re.escape(name) + r'_thumb_v\d*\.(jpe?g|png)$', re.I)
+    try: hits = sorted(os.path.join(folder, f) for f in os.listdir(folder) if pat.match(f))
+    except OSError: hits = []
+    meta = scene_metadata(scene_path)
+    return hits + ([meta] if meta else [])
+
+def copy_channel_files(scene_path, dest_folder):
+    """Copy channel_files() into dest_folder (only when missing there or older): one folder = video + Short + thumbnails +
+    metadata.txt. -> [copied paths]. Never raises."""
+    import shutil
+    out = []
+    for src in channel_files(scene_path):
+        dst = os.path.join(dest_folder, os.path.basename(src))
+        try:
+            if os.path.normcase(os.path.abspath(src)) == os.path.normcase(os.path.abspath(dst)): continue
+            if os.path.isfile(dst) and os.path.getmtime(dst) >= os.path.getmtime(src): continue
+            shutil.copy2(src, dst); out.append(dst)
+        except OSError:
+            pass
+    return out
+
 # "Folder" option: which main folder under Save to a video goes into
 FOLDER_AUTO = 'Auto (Music / Video)'
 
@@ -126,7 +168,10 @@ def category_folder(scene_path, folder_choice, sound='generated', audio_file=Non
     """The main folder (relative to Save to) for one scene. folder_choice: FOLDER_AUTO | FOLDER_NONE | a folder name
     ('Music', 'Video', one the user added) | None (= only the scene's own <meta name="shadow-folder">, the old behaviour).
     Auto: the scene's meta wins; else a song file as its sound (Sound Auto finds <scene>.mp3 next to it, or External file)
-    and no narration -> 'Music'; everything else (own sound, narration, silent) -> 'Video'. Pure apart from reading the scene."""
+    and no narration -> 'Music'; everything else (own sound, narration, silent) -> 'Video'. Pure apart from reading the scene.
+    3.39: CHANNEL: in the metadata.txt next to the scene wins over all of these (<Save to>\\<channel>\\<scene name>)."""
+    ch = scene_channel(scene_path)
+    if ch: return ch
     if folder_choice is None: return scene_out_folder(scene_path)
     if folder_choice == FOLDER_NONE: return ''
     if folder_choice == FOLDER_AUTO:

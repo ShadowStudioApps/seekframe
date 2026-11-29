@@ -79,7 +79,7 @@ def plan_scene(f, fmt_label, sound, audio_file=None, narration='auto', folder_ch
     return dict(scene=f, name=os.path.basename(f) + mark, format=app.format_label(vertical), vertical=vertical,
                 audio=ra['label'], audio_warn=ra['warn'], narration=narr, narration_note=narr_note, embedded=embedded,
                 outdated=outdated, scene_check=[] if blend else rc.contract_problems(f),
-                main=(main := app.category_folder(f, folder_choice, sound, audio_file, narrated=narrated)),
+                main=(main := app.category_folder(f, folder_choice, sound, audio_file, narrated=narrated)), channel=app.scene_channel(f) or None,
                 folder=app.output_place(f, vertical, main)[0], kind='blender' if blend else 'html')
 
 def build_plan(paths, out_dir=None, quality='best', format='auto', sound='auto', audio_file=None, capture='png',
@@ -279,14 +279,15 @@ def upload_settings(video, channel='', privacy='private', ai='auto', thumbnail='
     thumb = False if thumbnail.lower() == 'none' else True if thumbnail.lower() == 'auto' else os.path.abspath(os.path.expanduser(thumbnail))
     cands = [os.path.dirname(os.path.abspath(scene))] if scene else []
     if m is None and not meta: m, mp = yt.metadata_for(video, cands)
-    ch, body, img, notes = yt.prepare(video, channel or None, m if m is not None else {}, privacy, (), ov, mp, thumb, schedule)
+    ch, body, img, notes, ex = yt.prepare(video, channel or None, m if m is not None else {}, privacy, (), ov, mp, thumb, schedule)
     s, st = body['snippet'], body['status']
     view = dict(video=video, size_mb=round(os.path.getsize(video) / 1048576, 1), channel=ch['title'], metadata=mp, title=s['title'],
                 description=s['description'][:300] + ('...' if len(s['description']) > 300 else ''), tags=s['tags'], category=s['categoryId'],
                 privacy=st['privacyStatus'], made_for_kids=st['selfDeclaredMadeForKids'], ai_label=st.get('containsSyntheticMedia'),
-                publish_at_utc=st.get('publishAt'), thumbnail=img, notes=notes)
+                publish_at_utc=st.get('publishAt'), thumbnail=img, language=s.get('defaultLanguage'), captions=ex['captions'],
+                playlist=ex['playlist'], captions_playlists_allowed=ex['ok'], notes=notes)
     args = dict(mp4=video, channel=ch['id'], meta=m if m is not None else {}, privacy=privacy, overrides=ov, meta_path=mp,
-                thumbnail=img or False, schedule=schedule)
+                thumbnail=img or False, schedule=schedule, captions=ex['captions'] or False, playlist=ex['playlist'] or False)
     return dict(view=view, args=args)
 
 class Upload:
@@ -311,7 +312,8 @@ class Upload:
                    channel=self.view['channel'], title=self.view['title'], seconds=round((self.ended or time.time()) - self.started))
         if self.result:
             r = self.result
-            out.update(url=r['url'], studio=r['studio'], privacy=r.get('privacy'), scheduled_utc=r.get('publish_at'), thumbnail=r.get('thumb'))
+            out.update(url=r['url'], studio=r['studio'], privacy=r.get('privacy'), scheduled_utc=r.get('publish_at'), thumbnail=r.get('thumb'),
+                       language=r.get('language'), captions=r.get('captions'), playlist=r.get('playlist'))
         if self.error: out['error'] = self.error
         return out
 
@@ -544,10 +546,11 @@ def build_server():
     def shadow_upload_preview(video: str, channel: str = '', privacy: str = 'private', ai: str = 'auto', thumbnail: str = 'auto',
                               publish: str = 'auto', meta: str = '', scene: str = '') -> dict:
         """What shadow_upload WOULD send to YouTube for this mp4, without sending anything: channel, title, description,
-        tags, privacy, Made for Kids, AI label, publish time (UTC), thumbnail and notes (missing metadata, past time...).
+        tags, privacy, Made for Kids, AI label, publish time (UTC), thumbnail, language, captions (<video>.srt, English),
+        playlist and notes (missing metadata, past time, a sign-in too old for captions/playlists...).
         Always call this first, show it to the owner and upload only after his yes (same arguments to shadow_upload).
         Metadata: metadata.txt next to the video (or `meta`, or next to `scene`): TITLE, DESCRIPTION, TAGS, AUDIENCE, AI,
-        THUMBNAIL, PUBLISH; the '=== SHORT ===' section for *_shorts.mp4. channel: title or id of a signed-in channel
+        THUMBNAIL, PUBLISH, LANGUAGE (default en), PLAYLIST (an existing playlist's title); the '=== SHORT ===' section for *_shorts.mp4. channel: title or id of a signed-in channel
         (shadow_youtube), optional when only one is signed in. privacy private|unlisted|public (default private).
         ai auto|yes|no (auto = AI: line). thumbnail auto (THUMBNAIL: or <video>_thumb.jpg) | none | an image path.
         publish auto (PUBLISH: line) | none | a date and time like "2026-11-25 05:00 Sydney" (scheduled = Private until then)."""

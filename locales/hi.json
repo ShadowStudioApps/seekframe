@@ -383,5 +383,15 @@
  "{0}: {1}.": "{0}: {1}।",
  "{0} uses its own sign-in.": "{0} अपना साइन-इन इस्तेमाल करता है।",
  "signed in": "साइन इन",
- "not installed": "इंस्टॉल नहीं"
+ "not installed": "इंस्टॉल नहीं",
+ "Add to playlist (PLAYLIST:)": "प्लेलिस्ट में जोड़ें (PLAYLIST:)",
+ "Captions and playlists need a new sign-in (Sign in...) for this channel.": "कैप्शन और प्लेलिस्ट के लिए इस चैनल में फिर से साइन इन (Sign in...) करें।",
+ "Sign in again (Sign in...) to add captions and playlists for {0}: its sign-in is older. Uploading still works.": "{0} के लिए कैप्शन और प्लेलिस्ट जोड़ने को फिर से साइन इन (Sign in...) करें: इसका साइन-इन पुराना है। अपलोड अब भी होता है।",
+ "Upload captions (<video>.srt, English)": "कैप्शन अपलोड करें (<video>.srt, अंग्रेज़ी)",
+ "captions": "कैप्शन",
+ "playlist: {0}": "प्लेलिस्ट: {0}",
+ "Language / captions / playlist": "भाषा / कैप्शन / प्लेलिस्ट",
+ "(Save to)": "(Save to)",
+ "These videos are for different channels ({0}): upload them one channel at a time.": "ये वीडियो अलग-अलग चैनलों के हैं ({0}): एक बार में एक चैनल के अपलोड करें।",
+ "metadata.txt says CHANNEL: {0}, which is not signed in: press Sign in... for that channel.": "metadata.txt में CHANNEL: {0} है, जो साइन इन नहीं है: उस चैनल के लिए Sign in... दबाएँ।"
 }

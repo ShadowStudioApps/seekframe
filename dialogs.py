@@ -25,8 +25,9 @@ class YouTubeDialog:
         self.channel = tk.StringVar(); self.ch_box = ttk.Combobox(f, textvariable=self.channel, state='readonly', width=34)
         self.ch_box.grid(row=0, column=1, sticky='w', padx=8)
         ttk.Button(f, text=tr('Sign in...'), command=self.sign_in).grid(row=0, column=2, sticky='w')
-        self.tree = ttk.Treeview(f, columns=('title', 'when', 'status'), height=6)
-        for c, w, txt in (('#0', 200, 'Video'), ('title', 240, 'Title (metadata.txt)'), ('when', 120, 'Publish'), ('status', 170, 'Status')):
+        self.tree = ttk.Treeview(f, columns=('title', 'when', 'extras', 'status'), height=6)
+        for c, w, txt in (('#0', 200, 'Video'), ('title', 240, 'Title (metadata.txt)'), ('when', 120, 'Publish'),
+                          ('extras', 190, 'Language / captions / playlist'), ('status', 170, 'Status')):
             self.tree.heading(c, text=tr(txt)); self.tree.column(c, width=w, stretch=c != 'status')
         self.tree.grid(row=1, column=0, columnspan=4, sticky='nsew', pady=10)
         self.tree.bind('<Double-1>', lambda e: self.open_selected())
@@ -42,6 +43,12 @@ class YouTubeDialog:
         ttk.Checkbutton(opt, text=tr('Altered or synthetic (AI) content'), variable=self.ai).pack(side='left')
         ttk.Checkbutton(opt, text=tr('Set thumbnail (*_thumb.jpg)'), variable=self.thumb).pack(side='left', padx=12)
         ttk.Checkbutton(opt, text=tr('Schedule (PUBLISH: time)'), variable=self.sched).pack(side='left')
+        # 3.38: English captions from <video>.srt and the PLAYLIST: playlist (both need the youtube.force-ssl sign-in)
+        self.capt, self.plist = tk.BooleanVar(value=True), tk.BooleanVar(value=True)
+        opt2 = ttk.Frame(f); opt2.grid(row=8, column=0, columnspan=4, sticky='w', pady=(6, 0))
+        ttk.Checkbutton(opt2, text=tr('Upload captions (<video>.srt, English)'), variable=self.capt).pack(side='left')
+        ttk.Checkbutton(opt2, text=tr('Add to playlist (PLAYLIST:)'), variable=self.plist).pack(side='left', padx=12)
+        self.ch_box.bind('<<ComboboxSelected>>', lambda e: self.scope_note())
         ttk.Label(f, text=tr('Until Google approves the app (YouTube API audit), YouTube keeps API uploads Private.'),
                   foreground='#888').grid(row=4, column=0, columnspan=4, sticky='w', pady=(6, 0))
         self.bar = ttk.Progressbar(f, maximum=100); self.bar.grid(row=5, column=0, columnspan=4, sticky='we', pady=(10, 0))
@@ -58,6 +65,7 @@ class YouTubeDialog:
         self.refresh_channels()
         for mp4, scene in items: self.add(mp4, scene)
         if not self.items: self.msg.config(text=tr('Render first, or "Add video..." to pick mp4 files.'))
+        else: self.auto_channel() or self.scope_note()
 
     def refresh_channels(self, select=None):
         ch = self.ytm.channels(); names = [c['title'] for c in ch]
@@ -85,6 +93,36 @@ class YouTubeDialog:
         it['meta'], it['src'] = self.ytm.metadata_for(it['mp4'], it['cands'])
         m = it['meta'] or {}
         self.tree.set(it['iid'], 'title', m.get('title') or '(no metadata.txt: file name)'); self.tree.set(it['iid'], 'when', self.when_text(m))
+        self.tree.set(it['iid'], 'extras', self.extras_text(it))
+
+    def auto_channel(self):
+        """3.39: CHANNEL: in the rows' metadata.txt picks the channel (matched by title to a signed-in one). Returns the
+        warning shown when it names a channel that is not signed in (or the rows name different channels), else None."""
+        want = sorted({(i['meta'] or {}).get('channel') for i in self.items} - {None, ''})
+        if not want: return None
+        if len(want) > 1:
+            w = tr('These videos are for different channels ({0}): upload them one channel at a time.', ', '.join(want))
+            self.msg.config(text=w, foreground='#d29922'); return w
+        ch = self.ytm.channel_match(want[0])
+        if ch: self.channel.set(ch['title']); return None
+        w = tr('metadata.txt says CHANNEL: {0}, which is not signed in: press Sign in... for that channel.', want[0])
+        self.channel.set(''); self.msg.config(text=w, foreground='#d29922'); return w
+
+    def extras_text(self, it):
+        """Extras column: the LANGUAGE: code (en when none), 'captions' when <video>.srt is there, the PLAYLIST: title."""
+        m = it['meta'] or {}
+        parts = [m.get('language') or 'en'] + ([tr('captions')] if self.ytm.find_captions(it['mp4']) else [])
+        if m.get('playlist'): parts.append(tr('playlist: {0}', m['playlist']))
+        return ' · '.join(parts)
+
+    def scope_note(self):
+        """A channel signed in before 3.38 cannot add captions / playlists: say so (the upload itself still works)."""
+        ch = next((c for c in self.ytm.channels() if c['title'] == self.channel.get()), None)
+        want = any(self.ytm.find_captions(i['mp4']) or (i['meta'] or {}).get('playlist') for i in self.items)
+        if ch and want and not self.ytm.has_force_ssl(ch['id']):
+            self.msg.config(text=tr('Sign in again (Sign in...) to add captions and playlists for {0}: its sign-in is older. Uploading still works.', ch['title']))
+            return True
+        return False
 
     def show_source(self):
         """Status line for the selected row: which metadata.txt its upload will use."""
@@ -104,6 +142,7 @@ class YouTubeDialog:
 
     def pick(self):
         for p in filedialog.askopenfilenames(parent=self.top, filetypes=[('MP4 video', '*.mp4')], initialdir=self.app.out_dir.get()): self.add(p)
+        self.auto_channel()
 
     def remove(self):
         if self.busy: return
@@ -132,6 +171,7 @@ class YouTubeDialog:
             self.msg.config(text=tr('Put metadata.txt next to the video or its scene, then press Upload.')); return
         self.busy = True; self.cancel.clear(); self.up_btn.config(text=tr('Stop')); ch = self.channel.get()
         privacy, kids, ai, thumb, sched = self.privacy.get(), self.kids.get(), self.ai.get(), self.thumb.get(), self.sched.get()
+        capt, plist = self.capt.get(), self.plist.get()
         bad_thumb = []
         def set_row(it, status): self.top.after(0, lambda: self.tree.set(it['iid'], 'status', status))
         def work():
@@ -144,10 +184,16 @@ class YouTubeDialog:
                 try:
                     r = self.ytm.upload_video(it['mp4'], ch, it['meta'] or {}, privacy, progress=prog, cancel=self.cancel,
                                               overrides=dict(kids=kids, privacy=privacy, ai=ai), meta_path=it['src'],
-                                              thumbnail=thumb, schedule=sched)
+                                              thumbnail=thumb, schedule=sched, captions=capt, playlist=plist)
                     it['result'] = r; self.last = r; ok += 1
                     extra = (['scheduled'] if r.get('publish_at') else []) + (['thumbnail'] if r.get('thumb') == 'set' else [])
-                    if str(r.get('thumb') or '').startswith('error'): extra.append('no thumbnail'); bad_thumb.append(r['thumb'][7:])
+                    if str(r.get('thumb') or '').startswith('error'): extra.append('no thumbnail'); bad_thumb.append('Thumbnail not set: ' + r['thumb'][7:])
+                    if r.get('captions') == 'set': extra.append('captions')
+                    if r.get('playlist') and r['playlist'] != self.ytm.SIGN_IN_AGAIN and not str(r['playlist']).startswith('error'): extra.append('playlist')
+                    for k in ('captions', 'playlist'):
+                        v = str(r.get(k) or '')
+                        if v == self.ytm.SIGN_IN_AGAIN: extra.append(f'no {k}: sign in again'); bad_thumb.append(tr('Captions and playlists need a new sign-in (Sign in...) for this channel.'))
+                        elif v.startswith('error'): extra.append(f'no {k}'); bad_thumb.append(f'{k.capitalize()} not added: ' + v[7:])
                     set_row(it, f"Done ({', '.join([r.get('privacy') or privacy] + extra)})")
                     log.info('youtube upload %s -> %s %s thumb=%s publish=%s', it['mp4'], r['channel'], r['url'], r.get('thumb'), r.get('publish_at'))
                 except Exception as e:
@@ -159,7 +205,7 @@ class YouTubeDialog:
                 if ok:
                     self.studio_btn.config(state='normal')
                     self.msg.config(text=f'{ok} uploaded to {ch}. Double-click a row to open it in YouTube Studio.'
-                                    + (f' Thumbnail not set: {bad_thumb[-1]}' if bad_thumb else ''))
+                                    + (f' {bad_thumb[-1]}' if bad_thumb else ''))
             self.top.after(0, end)
         if wait: work()
         else: threading.Thread(target=work, daemon=True).start()

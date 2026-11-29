@@ -383,5 +383,15 @@
  "{0}: {1}.": "{0}：{1}。",
  "{0} uses its own sign-in.": "{0} 使用它自己的登录。",
  "signed in": "已登录",
- "not installed": "未安装"
+ "not installed": "未安装",
+ "Add to playlist (PLAYLIST:)": "添加到播放列表（PLAYLIST:）",
+ "Captions and playlists need a new sign-in (Sign in...) for this channel.": "字幕和播放列表需要为此频道重新登录（登录...）。",
+ "Sign in again (Sign in...) to add captions and playlists for {0}: its sign-in is older. Uploading still works.": "重新登录（登录...）即可为 {0} 添加字幕和播放列表：它的登录较旧。上传仍可进行。",
+ "Upload captions (<video>.srt, English)": "上传字幕（<video>.srt，英语）",
+ "captions": "字幕",
+ "playlist: {0}": "播放列表：{0}",
+ "Language / captions / playlist": "语言 / 字幕 / 播放列表",
+ "(Save to)": "（保存位置）",
+ "These videos are for different channels ({0}): upload them one channel at a time.": "这些视频属于不同频道（{0}）：请一次上传一个频道的视频。",
+ "metadata.txt says CHANNEL: {0}, which is not signed in: press Sign in... for that channel.": "metadata.txt 中写着 CHANNEL: {0}，但该频道未登录：请为该频道点击“登录...”。"
 }

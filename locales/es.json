@@ -383,5 +383,15 @@
  "{0}: {1}.": "{0}: {1}.",
  "{0} uses its own sign-in.": "{0} usa su propio inicio de sesión.",
  "signed in": "sesión iniciada",
- "not installed": "no instalado"
+ "not installed": "no instalado",
+ "Add to playlist (PLAYLIST:)": "Añadir a la lista (PLAYLIST:)",
+ "Captions and playlists need a new sign-in (Sign in...) for this channel.": "Los subtítulos y las listas necesitan un nuevo inicio de sesión (Iniciar sesión...) en este canal.",
+ "Sign in again (Sign in...) to add captions and playlists for {0}: its sign-in is older. Uploading still works.": "Vuelve a iniciar sesión (Iniciar sesión...) para añadir subtítulos y listas a {0}: su inicio de sesión es antiguo. La subida sigue funcionando.",
+ "Upload captions (<video>.srt, English)": "Subir subtítulos (<video>.srt, inglés)",
+ "captions": "subtítulos",
+ "playlist: {0}": "lista: {0}",
+ "Language / captions / playlist": "Idioma / subtítulos / lista",
+ "(Save to)": "(Guardar en)",
+ "These videos are for different channels ({0}): upload them one channel at a time.": "Estos vídeos son de canales distintos ({0}): súbelos canal por canal.",
+ "metadata.txt says CHANNEL: {0}, which is not signed in: press Sign in... for that channel.": "metadata.txt dice CHANNEL: {0}, que no tiene la sesión iniciada: pulsa Iniciar sesión... para ese canal."
 }

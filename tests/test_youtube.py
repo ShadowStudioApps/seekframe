@@ -104,7 +104,7 @@ for bad in (dict(title=''), dict(title='a', privacy='secret')):
     except yt.YouTubeError: check(f'body rejects {bad}', True)
 
 # ---------------------------------------------------------------- fake Google
-S = dict(received=bytearray(), fail_once=True, puts=0, meta=None, refreshes=0, token_posts=[], thumbs=[])
+S = dict(received=bytearray(), fail_once=True, puts=0, meta=None, refreshes=0, token_posts=[], thumbs=[], captions=[], pl_items=[])
 class Fake(http.server.BaseHTTPRequestHandler):
     def _send(self, code, body=b'', headers=()):
         self.send_response(code)
@@ -124,11 +124,20 @@ class Fake(http.server.BaseHTTPRequestHandler):
             S['thumbs'].append(dict(video=q.get('videoId'), body=body, ctype=self.headers.get('Content-Type'), auth=self.headers.get('Authorization')))
             if S.get('thumb_403'): return self._send(403, b'{"error":{"message":"The authenticated user doesnt have permissions to upload and set custom video thumbnails.","errors":[{"reason":"forbidden"}]}}')
             return self._send(200, b'{"items":[{"default":{"url":"x"}}]}')
+        if self.path.startswith('/captions'):   # 3.38 captions.insert (multipart/related)
+            S['captions'].append(dict(path=self.path, ctype=self.headers.get('Content-Type'), body=body, auth=self.headers.get('Authorization')))
+            return self._send(200, b'{"id":"CAP1"}')
+        if self.path.startswith('/api/playlistItems'):
+            S['pl_items'].append(json.loads(body)['snippet']); return self._send(200, b'{"id":"PLI1"}')
         if self.path.startswith('/upload'):
             S['meta'] = json.loads(body); S['upload_auth'] = self.headers.get('Authorization')
             return self._send(200, b'', [('Location', f'http://127.0.0.1:{PORT}/session1')])
         self._send(404)
     def do_GET(self):
+        if self.path.startswith('/api/playlists'):   # two pages: the wanted one is on the second
+            q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(self.path).query))
+            if q.get('pageToken') == 'P2': return self._send(200, json.dumps(dict(items=[dict(id='PL2', snippet=dict(title='Moon Songs'))])).encode())
+            return self._send(200, json.dumps(dict(items=[dict(id='PL1', snippet=dict(title='Other'))], nextPageToken='P2')).encode())
         if self.path.startswith('/api/channels'):
             ok = self.headers.get('Authorization') in ('Bearer AT1', 'Bearer AT2')
             return self._send(200 if ok else 401, json.dumps(dict(items=[dict(id='UC_moon', snippet=dict(title='Moon Shift'))])).encode())
@@ -152,7 +161,7 @@ srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Fake); PORT = srv.server
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 base = f'http://127.0.0.1:{PORT}'
 yt.TOKEN_URL = base + '/token'; yt.API = base + '/api'; yt.UPLOAD_URL = base + '/upload'; yt.AUTH_URL = base + '/auth'
-yt.THUMB_URL = base + '/thumb'
+yt.THUMB_URL = base + '/thumb'; yt.CAPTION_URL = base + '/captions'
 
 try:
     yt.load_client(); check('no client file -> clear error', False)
@@ -169,8 +178,10 @@ def fake_browser(url):
     return True
 ch = yt.sign_in(open_browser=fake_browser, timeout=20)
 q = S['auth_q']
-check('sign-in URL: loopback 127.0.0.1, PKCE S256, offline, upload + readonly scopes', q['redirect_uri'].startswith('http://127.0.0.1:')
-      and q['code_challenge_method'] == 'S256' and q['access_type'] == 'offline' and 'youtube.upload' in q['scope'] and 'youtube.readonly' in q['scope'], q)
+check('sign-in URL: loopback 127.0.0.1, PKCE S256, offline, upload + readonly + force-ssl (3.38) scopes', q['redirect_uri'].startswith('http://127.0.0.1:')
+      and q['code_challenge_method'] == 'S256' and q['access_type'] == 'offline' and 'youtube.upload' in q['scope'] and 'youtube.readonly' in q['scope']
+      and 'youtube.force-ssl' in q['scope'], q)
+check('sign-in (3.38): the granted scopes are stored, so captions/playlists are allowed', yt.has_force_ssl('UC_moon'), yt.load_tokens()['UC_moon'].get('scopes'))
 check('sign-in: channel found and refresh token stored (no password anywhere)', ch == {'id': 'UC_moon', 'title': 'Moon Shift'}
       and yt.load_tokens()['UC_moon']['refresh_token'] == 'RT1' and 'password' not in open(yt.TOKENS_FILE).read().lower())
 check('channels() / find_channel by name, any case', yt.channels() == [ch] and yt.find_channel('moon shift')['id'] == 'UC_moon')
@@ -226,6 +237,43 @@ except yt.YouTubeError as e: check('revoked/expired permission -> "sign in again
 try: yt.find_channel('Waddle Club'); check('unknown channel -> error naming the signed-in ones', False)
 except yt.YouTubeError as e: check('unknown channel -> error naming the signed-in ones', 'Moon Shift' in str(e), e)
 
+# ---------------------------------------------------------------- 3.38 captions, language, playlist
+t = yt.load_tokens(); t['UC_moon'].update(refresh_token='RT1', expires=0); yt.save_tokens(t)
+p3 = yt.parse_metadata('TITLE: a\nLANGUAGE: ar\nPLAYLIST: Moon Songs\n')['full']
+check('metadata (3.38): LANGUAGE: and PLAYLIST: read; missing -> None / empty', p3['language'] == 'ar' and p3['playlist'] == 'Moon Songs'
+      and yt.parse_metadata('TITLE: a')['full']['language'] is None and yt.parse_metadata('TITLE: a')['full']['playlist'] == '', p3)
+check('body (3.38): no LANGUAGE: -> defaultLanguage + defaultAudioLanguage en', yt.prepare(full_mp4, 'Moon Shift', {'title': 'a'})[1]['snippet']
+      .get('defaultLanguage') == 'en' and yt.prepare(full_mp4, 'Moon Shift', {'title': 'a'})[1]['snippet'].get('defaultAudioLanguage') == 'en')
+srt = os.path.splitext(full_mp4)[0] + '.srt'
+open(srt, 'w', encoding='utf-8').write('1\n00:00:00,000 --> 00:00:01,500\nHello there\n')
+check('find_captions: <video>.srt next to the mp4; the Short has none', yt.find_captions(full_mp4) == srt and yt.find_captions(short_mp4) is None)
+meta3 = dict(fm); meta3.update(language='ar', playlist='moon songs')
+S['captions'] = []; S['pl_items'] = []
+r = again(meta=meta3, thumbnail=False)
+check('upload (3.38): LANGUAGE: ar -> defaultLanguage + defaultAudioLanguage ar', S['meta']['snippet'].get('defaultLanguage') == 'ar'
+      and S['meta']['snippet'].get('defaultAudioLanguage') == 'ar' and r['language'] == 'ar', S['meta']['snippet'])
+cap = S['captions'][0] if S['captions'] else {}
+check('upload (3.38): <video>.srt sent as English captions (captions.insert multipart: snippet + file, signed in)', r['captions'] == 'set'
+      and len(S['captions']) == 1 and 'uploadType=multipart' in cap['path'] and cap['ctype'].startswith('multipart/related; boundary=')
+      and b'"videoId": "VID123"' in cap['body'] and b'"language": "en"' in cap['body'] and b'Hello there' in cap['body']
+      and cap['auth'] == 'Bearer AT2', (r.get('captions'), cap.get('path')))
+check('upload (3.38): added to the playlist found by title (any case, second page)', r['playlist'] == 'moon songs'
+      and S['pl_items'] == [{'playlistId': 'PL2', 'resourceId': {'kind': 'youtube#video', 'videoId': 'VID123'}}], (r.get('playlist'), S['pl_items']))
+S['captions'] = []; S['pl_items'] = []
+r = again(meta=dict(meta3, playlist='No Such List'), thumbnail=False, captions=False)
+check('upload (3.38): an unknown playlist never fails the upload, says why; captions=False sends none', r['id'] == 'VID123'
+      and r['playlist'].startswith('error') and 'No Such List' in r['playlist'] and not S['pl_items'] and not S['captions'] and r['captions'] is None, r)
+t = yt.load_tokens(); t['UC_moon'].pop('scopes', None); yt.save_tokens(t)   # a sign-in from before 3.38
+notes = yt.prepare(full_mp4, 'Moon Shift', meta3)[3]
+check('old sign-in: the preview notes say to sign in again for captions/playlists', yt.SIGN_IN_AGAIN in notes, notes)
+S['captions'] = []; S['pl_items'] = []
+r = again(meta=meta3, thumbnail=False)
+check('old sign-in: the video still uploads; captions / playlist say "sign in again", nothing sent for them', r['id'] == 'VID123'
+      and bytes(S['received']) == data and r['captions'] == yt.SIGN_IN_AGAIN and r['playlist'] == yt.SIGN_IN_AGAIN
+      and not S['captions'] and not S['pl_items'] and 'sign in again' in yt.SIGN_IN_AGAIN, r)
+t = yt.load_tokens(); t['UC_moon']['scopes'] = list(yt.SCOPES); yt.save_tokens(t)
+os.remove(srt)
+
 # ---------------------------------------------------------------- MCP: shadow_upload_preview / shadow_upload (tools/mcp_server.py)
 t = yt.load_tokens(); t['UC_moon'].update(refresh_token='RT1', expires=0); yt.save_tokens(t)
 sys.path.insert(0, os.path.join(ROOT, 'tools')); import time as _time
@@ -237,6 +285,8 @@ check('mcp preview: metadata.txt next to the scene, title, AI label, thumbnail, 
       pv['title'] == fm['title'] and pv['ai_label'] is True and pv['thumbnail'] == thumb2 and pv['privacy'] == 'private'
       and pv['channel'] == 'Moon Shift' and pv['metadata'].endswith('metadata.txt') and S['meta'] is None and not S['received'], pv)
 check('mcp preview: notes say PUBLISH has no date', any('no date' in n for n in pv['notes']), pv['notes'])
+check('mcp preview (3.38): language en, no captions file, no playlist, allowed', pv['language'] == 'en' and pv['captions'] is None
+      and pv['playlist'] is None and pv['captions_playlists_allowed'] is True, pv)
 pv2 = ms.upload_settings(short_mp4, scene=os.path.join(song, 'x.html'), ai='no', thumbnail='none', publish='2030-01-02 05:00 UTC')['view']
 check('mcp preview: Short section, ai=no, thumbnail=none, publish text -> UTC + Private', pv2['title'] == sm['title'] and pv2['ai_label'] is False
       and pv2['thumbnail'] is None and pv2['publish_at_utc'] == '2030-01-02T05:00:00Z' and pv2['privacy'] == 'private', pv2)
@@ -275,9 +325,9 @@ try:
     check('dialog items: the rendered videos of the rows (missing files skipped)', a.youtube_items() == [(full_mp4, scene), (short_mp4, scene)], a.youtube_items())
     calls = []
     def fake_upload(mp4, channel=None, meta=None, privacy='private', candidates=(), progress=lambda d, t: None, cancel=None, overrides=None,
-                    meta_path=None, thumbnail=True, schedule=True):
+                    meta_path=None, thumbnail=True, schedule=True, captions=True, playlist=True):
         calls.append(dict(mp4=os.path.basename(mp4), channel=channel, title=(meta or {}).get('title'), meta_path=meta_path,
-                          thumbnail=thumbnail, schedule=schedule, **(overrides or {})))
+                          thumbnail=thumbnail, schedule=schedule, captions=captions, playlist=playlist, **(overrides or {})))
         progress(5, 10); progress(10, 10)
         sh = mp4.endswith('_shorts.mp4')
         return dict(id='V' + str(len(calls)), url='u', studio='https://studio.youtube.com/video/V/edit', privacy='private', title='t', channel=channel,
@@ -300,6 +350,17 @@ try:
           and d.up_btn.cget('text') == 'Upload' and str(d.studio_btn.cget('state')) == 'normal' and 'Thumbnail not set' in d.msg.cget('text'), st)
     n = len(calls); d.start(wait=True); a.update()
     check('dialog: a second Upload does not upload the same videos again', len(calls) == n)
+    check('dialog (3.38): captions + playlist on by default and passed to the upload', all(c['captions'] is True and c['playlist'] is True for c in calls), calls)
+    check('dialog (3.38): Extras column shows the language (en when no LANGUAGE:)', d.tree.set(d.items[0]['iid'], 'extras') == 'en', d.tree.set(d.items[0]['iid'], 'extras'))
+    open(os.path.splitext(full_mp4)[0] + '.srt', 'w').write('1\n00:00:00,000 --> 00:00:01,000\nx\n')
+    d.items[0]['meta'] = dict(d.items[0]['meta'], playlist='Moon Songs')
+    d.tree.set(d.items[0]['iid'], 'extras', d.extras_text(d.items[0]))
+    check('dialog (3.38): Extras shows captions (<video>.srt) and the playlist', d.tree.set(d.items[0]['iid'], 'extras') == 'en · captions · playlist: Moon Songs',
+          d.tree.set(d.items[0]['iid'], 'extras'))
+    check('dialog (3.38): a channel signed in before 3.38 gets the "sign in again" note', d.scope_note() and 'Sign in again' in d.msg.cget('text'), d.msg.cget('text'))
+    t = yt.load_tokens(); t['UC_moon']['scopes'] = list(yt.SCOPES); yt.save_tokens(t)
+    d.msg.config(text=''); check('dialog (3.38): no note once signed in with the new permission', not d.scope_note() and d.msg.cget('text') == '')
+    os.remove(os.path.splitext(full_mp4)[0] + '.srt')
     d.top.destroy()
 
     # the 2026-11-20 Bright Questions case: videos picked with "Add video..." (C:/ paths), metadata.txt only next to the scenes,

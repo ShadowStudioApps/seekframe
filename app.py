@@ -428,6 +428,9 @@ def render_scene(f, preset, out, opts, narr=None, cancel=None, progress=lambda *
                 if th: row += ' · thumb'; res['thumb'] = th
             if narr and narr.get('words'):   # subtitles for YouTube from the same word timings the captions use
                 res['srt'] = write_srt(mp4, narr['words'])
+            if scene_channel(f):   # 3.39: one folder per episode = video + Short + thumbnails + metadata.txt
+                res['copied'] = copy_channel_files(f, os.path.dirname(mp4))
+                if res['copied']: log.info('channel %s: copied %s', scene_channel(f), ', '.join(os.path.basename(p) for p in res['copied']))
         res.update(status='done', row=row, dur=dur, sound=opts['sound'])
     except rc.Cancelled:
         log.info('cancelled %s', f); res.update(status='cancelled', row='Cancelled')
@@ -746,10 +749,12 @@ class App(Root):
         tf = ttk.Frame(card); tf.pack(fill='both', expand=True, pady=(8, 8))
         # values: name, status, dur, audio, fmt, time (new columns go last so older code/tests keep their indices)
         # time: the estimate before the render (~3 min), the time left while it renders, how long it took when finished
-        self.tree = ttk.Treeview(tf, columns=('name', 'status', 'dur', 'audio', 'fmt', 'time'), displaycolumns=('name', 'status', 'dur', 'time', 'fmt', 'audio'),
+        self.tree = ttk.Treeview(tf, columns=('name', 'status', 'dur', 'audio', 'fmt', 'time', 'folder'),
+                                 displaycolumns=('name', 'status', 'dur', 'time', 'fmt', 'folder', 'audio'),
                                  show='headings', height=8, selectmode='extended')
         for c, t, w, st in (('name', 'Name', 300, True), ('status', 'Status', 200, True), ('dur', 'Duration', 80, False),
-                            ('audio', 'Audio', 170, True), ('fmt', 'Format', 70, False), ('time', 'Time', 90, False)):
+                            ('audio', 'Audio', 170, True), ('fmt', 'Format', 70, False), ('time', 'Time', 90, False),
+                            ('folder', 'Folder', 110, False)):
             self.tree.heading(c, text=tr(t), anchor='w'); self.tree.column(c, width=round(w * k), minwidth=round(60 * k), stretch=st, anchor='w')
         sb = ttk.Scrollbar(tf, orient='vertical', command=self.tree.yview); self.tree.configure(yscrollcommand=sb.set)
         self.tree.pack(side='left', fill='both', expand=True); sb.pack(side='right', fill='y')
@@ -804,6 +809,7 @@ class App(Root):
         ttk.Button(op, text=tr('Browse...'), command=self.pick_out).grid(row=0, column=3, sticky='e')
         ttk.Label(op, text=tr('Folder')).grid(row=1, column=0, sticky='w', pady=3)
         self.folder_box = i18n.Combo(op, self.folder_choice, self.folder_values(), width=32)
+        self.folder_choice.trace_add('write', lambda *a: self.after_idle(self.refresh_audio) if hasattr(self, 'tree') else None)   # 3.39: Folder column
         self.folder_box.grid(row=1, column=1, sticky='w', padx=10, pady=3)
         ttk.Label(op, text=tr('Auto: songs -> Music, the rest -> Video (Short + video share one folder)'), foreground='#888').grid(row=1, column=2, sticky='w')
         ttk.Button(op, text=tr('New folder...'), command=self.add_main_folder).grid(row=1, column=3, sticky='e')
@@ -1610,7 +1616,7 @@ class App(Root):
                 with open(f, encoding='utf-8', errors='replace') as fh:
                     if narrate_module().is_narrated(fh.read()): self.embedded.add(f)
             except Exception: pass
-            self.rows[f] = self.tree.insert('', 'end', values=(self._row_name(f), i18n.status('Queued'), '—', '', '', ''))
+            self.rows[f] = self.tree.insert('', 'end', values=(self._row_name(f), i18n.status('Queued'), '—', '', '', '', ''))
             self._auto_narration(f)
             self._refresh_name(f)
             if sound_mode(self.snd.get()) == 'auto':
@@ -1660,9 +1666,18 @@ class App(Root):
     def _refresh_name(self, f):
         iid = self.rows.get(f)
         if iid and self.tree.exists(iid):
-            v = list(self.tree.item(iid, 'values')); v += [''] * (6 - len(v))
+            v = list(self.tree.item(iid, 'values')); v += [''] * (7 - len(v))
             v[0] = self._row_name(f); v[3] = tr(self._audio(f)['label']); v[4] = format_label(format_vertical(f, self.fmt.get()))
+            v[6] = self._folder_cell(f)
             self.tree.item(iid, values=v)
+    def _folder_cell(self, f):
+        """Folder column: the main folder under Save to - CHANNEL: from metadata.txt (3.39), else the Folder / Auto choice."""
+        try:
+            mode = sound_mode(self.snd.get())
+            main = category_folder(f, self.folder_choice.get(), mode, self.snd_file.get() or None, narrated=f in self.narr or f in self.embedded)
+            return main.replace(os.sep, '/') or tr('(Save to)')
+        except Exception:
+            return ''
     def refresh_audio(self):
         """Update every row's Audio and Format columns; in Auto sound mode the status line names the scenes without an audio file."""
         for f in list(self.files): self._refresh_name(f)

@@ -383,5 +383,15 @@
  "{0}: {1}.": "{0} : {1}.",
  "{0} uses its own sign-in.": "{0} utilise sa propre connexion.",
  "signed in": "connecté",
- "not installed": "non installé"
+ "not installed": "non installé",
+ "Add to playlist (PLAYLIST:)": "Ajouter à la playlist (PLAYLIST:)",
+ "Captions and playlists need a new sign-in (Sign in...) for this channel.": "Les sous-titres et les playlists demandent une nouvelle connexion (Se connecter...) pour cette chaîne.",
+ "Sign in again (Sign in...) to add captions and playlists for {0}: its sign-in is older. Uploading still works.": "Reconnectez-vous (Se connecter...) pour ajouter sous-titres et playlists à {0} : sa connexion est ancienne. L'envoi fonctionne toujours.",
+ "Upload captions (<video>.srt, English)": "Envoyer les sous-titres (<video>.srt, anglais)",
+ "captions": "sous-titres",
+ "playlist: {0}": "playlist : {0}",
+ "Language / captions / playlist": "Langue / sous-titres / playlist",
+ "(Save to)": "(Enregistrer dans)",
+ "These videos are for different channels ({0}): upload them one channel at a time.": "Ces vidéos sont pour des chaînes différentes ({0}) : envoyez-les une chaîne à la fois.",
+ "metadata.txt says CHANNEL: {0}, which is not signed in: press Sign in... for that channel.": "metadata.txt indique CHANNEL: {0}, qui n'est pas connectée : cliquez sur Se connecter... pour cette chaîne."
 }

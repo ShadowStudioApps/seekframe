@@ -383,5 +383,15 @@
  "{0}: {1}.": "{0}: {1}.",
  "{0} uses its own sign-in.": "{0} использует собственный вход.",
  "signed in": "вход выполнен",
- "not installed": "не установлен"
+ "not installed": "не установлен",
+ "Add to playlist (PLAYLIST:)": "Добавить в плейлист (PLAYLIST:)",
+ "Captions and playlists need a new sign-in (Sign in...) for this channel.": "Для субтитров и плейлистов нужен новый вход (Войти...) для этого канала.",
+ "Sign in again (Sign in...) to add captions and playlists for {0}: its sign-in is older. Uploading still works.": "Войдите снова (Войти...), чтобы добавлять субтитры и плейлисты для {0}: его вход устарел. Загрузка по-прежнему работает.",
+ "Upload captions (<video>.srt, English)": "Загрузить субтитры (<video>.srt, английские)",
+ "captions": "субтитры",
+ "playlist: {0}": "плейлист: {0}",
+ "Language / captions / playlist": "Язык / субтитры / плейлист",
+ "(Save to)": "(Сохранять в)",
+ "These videos are for different channels ({0}): upload them one channel at a time.": "Эти видео для разных каналов ({0}): загружайте по одному каналу.",
+ "metadata.txt says CHANNEL: {0}, which is not signed in: press Sign in... for that channel.": "В metadata.txt указано CHANNEL: {0}, но вход в этот канал не выполнен: нажмите «Войти...» для него."
 }

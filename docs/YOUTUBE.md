@@ -28,14 +28,19 @@ the app is verified - choose *Advanced → Go to Seekframe*.
 1. Render your scenes as usual.
 2. Press **YouTube...** (next to *Open log*). The dialog lists the videos you just rendered for the selected rows (or all
    rows). **Add video...** picks any other mp4.
-3. **Sign in...** once per channel: Google's page opens in your browser, you pick the account and allow *upload videos* and
-   *see your channel*. Seekframe keeps only a refresh token in `%USERPROFILE%\.shadow_youtube_tokens.json`.
+3. **Sign in...** once per channel: Google's page opens in your browser, you pick the account and allow *upload videos*,
+   *see your channel* and *manage your YouTube account* (3.38: `youtube.force-ssl`, needed for captions and playlists).
+   A channel signed in before 3.38 still uploads; the dialog then says to **Sign in...** again to add captions and playlists. Seekframe keeps only a refresh token in `%USERPROFILE%\.shadow_youtube_tokens.json`.
 4. Choose the channel, check the titles, press **Upload**. Privacy is **Private** by default. Double-click a finished row
    (or **Open in Studio**) to check it in YouTube Studio, then schedule or publish it there.
 5. Checkboxes: **Altered or synthetic (AI) content** (set from `AI:` in metadata.txt), **Set thumbnail** and **Schedule**
    (the *Publish* column shows the `PUBLISH:` time in your PC's time zone; a time already past uploads without a schedule).
    A thumbnail YouTube refuses (custom thumbnails need a [verified channel](https://www.youtube.com/verify)) never stops the upload:
    the row says *no thumbnail* and why.
+6. 3.38: **Upload captions** sends `<video>.srt` next to the mp4 (`<video>_shorts.srt` for the Short; Seekframe writes it
+   with every narrated render) as **English** captions, and **Add to playlist** puts the video into the playlist named by
+   `PLAYLIST:`. The *Language / captions / playlist* column shows what each row will get. Neither ever stops the upload:
+   a missing playlist or a refused caption shows on the row.
 
 To remove Seekframe's access: [myaccount.google.com/permissions](https://myaccount.google.com/permissions) → Seekframe → Remove.
 
@@ -71,6 +76,9 @@ Optional fields:
 | `PRIVACY:` | private, unlisted or public |
 | `AI: yes` / `AI: no` | YouTube's *altered or synthetic content* label (`status.containsSyntheticMedia`). Without it the dialog's checkbox decides (off by default) |
 | `THUMBNAIL: cover.jpg` | the thumbnail image, relative to metadata.txt (JPG/PNG, up to 2 MB). Without it Seekframe uses `<video>_thumb.jpg` next to the video (saved when the scene sets `window.THUMBNAIL_T`). Shorts get one only from this field |
+| `CHANNEL: Bright Questions` | 3.39: the channel this episode is for. In the metadata.txt **next to the scene** it also decides where the render goes: `<Save to>\<channel>\<scene name>\` (instead of the Folder / Auto choice), the `-short` scene's Short lands in the same folder, and the scene's `<name>_thumb_v*.jpg` + this metadata.txt are copied next to the videos. The YouTube dialog and `shadow_upload` then choose that channel (matched by title to a signed-in one; a channel that is not signed in is named in a warning). Write it once at the top: the Short section takes it too |
+| `LANGUAGE: ar` | the video's language and its audio language (`defaultLanguage` + `defaultAudioLanguage`; a code like `en`, `ar`, `en-US`). Default `en` |
+| `PLAYLIST: Space Questions` | adds the video to the channel's playlist with that title (any case). The playlist must exist (create it in YouTube Studio); Seekframe never creates one |
 | `PUBLISH:` | schedules the video when it holds a date **and** a time: `Thu 19 Nov 2026, 5:00 AM Sydney time`, `2026-11-25 05:00`, `2026-11-25T05:00+11:00`, `19 Nov 2026 9 pm UTC`. Zone words: Sydney, Melbourne, Baghdad, London, New York, UTC; none = this PC's zone. A Short's `PUBLISH: same time as the full video` takes the full video's time. Text without a date (`5:00 AM Sydney time`) is ignored, shown as *(not a date)* |
 
 Without a metadata.txt the title is made from the file name.

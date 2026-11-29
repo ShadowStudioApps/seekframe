@@ -3,6 +3,22 @@
 Every release is on the [Releases](../../releases) page with its `Seekframe-<version>-Setup.exe`. Installed copies update
 themselves: Seekframe shows **Update to vX.Y** when a new release is out.
 
+## 3.39
+- **One folder per episode and channel**: `CHANNEL: <name>` in the metadata.txt next to a scene sends its render to
+  `<Save to>\<channel>\<scene name>\` (instead of Folder / Auto). The `-short` scene's Short lands in the same folder,
+  and the scene's thumbnails (`<name>_thumb_v*.jpg`) and metadata.txt are copied next to the videos, so one folder holds
+  the video, the Short, the thumbnails and metadata.txt. The queue has a new **Folder** column showing where each row goes.
+- The YouTube dialog and `shadow_upload` pick that channel by themselves (matched by title to a signed-in channel); a
+  channel that is not signed in is named in a warning, and nothing is uploaded to another channel by mistake.
+
+## 3.38
+- **YouTube upload**: the video's captions (`<video>.srt`, which Seekframe writes with every narrated render; the Short's
+  `<video>_shorts.srt`) are added as **English captions**; `LANGUAGE:` in metadata.txt sets the video's language and audio
+  language (default `en`); `PLAYLIST: <title>` adds the video to that playlist of the channel. The YouTube dialog shows
+  them per row (*Language / captions / playlist*) with two checkboxes, and the MCP preview lists them.
+- Captions and playlists need one more Google permission (`youtube.force-ssl`): **sign in once more per channel** (YouTube... >
+  Sign in...). Until then uploads keep working, and the dialog / preview say to sign in again for captions and playlists.
+
 ## 3.37
 - Seekframe's own AI buttons (New video, Fix the scene, YouTube text) can now use **ChatGPT** (Codex, on your ChatGPT
   sign-in) and **Grok** (Grok Build, on your Grok sign-in) as well as Claude Code and Gemini CLI. The AI is chosen **in

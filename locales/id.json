@@ -383,5 +383,15 @@
  "{0}: {1}.": "{0}: {1}.",
  "{0} uses its own sign-in.": "{0} memakai login-nya sendiri.",
  "signed in": "sudah masuk",
- "not installed": "belum terpasang"
+ "not installed": "belum terpasang",
+ "Add to playlist (PLAYLIST:)": "Tambahkan ke playlist (PLAYLIST:)",
+ "Captions and playlists need a new sign-in (Sign in...) for this channel.": "Teks dan playlist perlu login baru (Masuk...) untuk channel ini.",
+ "Sign in again (Sign in...) to add captions and playlists for {0}: its sign-in is older. Uploading still works.": "Masuk lagi (Masuk...) untuk menambah teks dan playlist ke {0}: login-nya lama. Unggahan tetap berjalan.",
+ "Upload captions (<video>.srt, English)": "Unggah teks (<video>.srt, Inggris)",
+ "captions": "teks",
+ "playlist: {0}": "playlist: {0}",
+ "Language / captions / playlist": "Bahasa / teks / playlist",
+ "(Save to)": "(Simpan ke)",
+ "These videos are for different channels ({0}): upload them one channel at a time.": "Video ini untuk channel berbeda ({0}): unggah satu channel sekaligus.",
+ "metadata.txt says CHANNEL: {0}, which is not signed in: press Sign in... for that channel.": "metadata.txt menyebut CHANNEL: {0}, yang belum masuk: tekan Masuk... untuk channel itu."
 }

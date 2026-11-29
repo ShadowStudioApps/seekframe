@@ -383,5 +383,15 @@
  "{0}: {1}.": "{0}: {1}.",
  "{0} uses its own sign-in.": "{0} يستخدم تسجيل دخوله الخاص.",
  "signed in": "مسجّل الدخول",
- "not installed": "غير مثبّت"
+ "not installed": "غير مثبّت",
+ "Add to playlist (PLAYLIST:)": "إضافة إلى قائمة التشغيل (PLAYLIST:)",
+ "Captions and playlists need a new sign-in (Sign in...) for this channel.": "الترجمة وقوائم التشغيل تحتاج تسجيل دخول جديداً (تسجيل الدخول...) لهذه القناة.",
+ "Sign in again (Sign in...) to add captions and playlists for {0}: its sign-in is older. Uploading still works.": "سجّل الدخول مجدداً (تسجيل الدخول...) لإضافة الترجمة وقوائم التشغيل لـ {0}: تسجيل دخولها قديم. الرفع ما زال يعمل.",
+ "Upload captions (<video>.srt, English)": "رفع الترجمة (<video>.srt، إنجليزية)",
+ "captions": "ترجمة",
+ "playlist: {0}": "قائمة التشغيل: {0}",
+ "Language / captions / playlist": "اللغة / الترجمة / قائمة التشغيل",
+ "(Save to)": "(مجلد الحفظ)",
+ "These videos are for different channels ({0}): upload them one channel at a time.": "هذه الفيديوهات لقنوات مختلفة ({0}): ارفعها قناةً قناة.",
+ "metadata.txt says CHANNEL: {0}, which is not signed in: press Sign in... for that channel.": "ملف metadata.txt يقول CHANNEL: {0}، وهذه القناة غير مسجّلة الدخول: اضغط «تسجيل الدخول...» لتلك القناة."
 }

@@ -15,12 +15,15 @@ import base64, datetime, hashlib, http.server, json, os, re, secrets, socket, sy
 HOME = os.path.expanduser('~')
 CLIENT_FILE = os.path.join(HOME, '.shadow_youtube_client.json')
 TOKENS_FILE = os.path.join(HOME, '.shadow_youtube_tokens.json')
-SCOPES = ['https://www.googleapis.com/auth/youtube.upload', 'https://www.googleapis.com/auth/youtube.readonly']
+FORCE_SSL = 'https://www.googleapis.com/auth/youtube.force-ssl'   # 3.38: captions.insert + playlistItems.insert need it
+SCOPES = ['https://www.googleapis.com/auth/youtube.upload', 'https://www.googleapis.com/auth/youtube.readonly', FORCE_SSL]
+SIGN_IN_AGAIN = 'sign in again for captions/playlists (YouTube... > Sign in...): this channel was signed in before Seekframe asked for that permission'
 AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth'
 TOKEN_URL = 'https://oauth2.googleapis.com/token'
 API = 'https://www.googleapis.com/youtube/v3'
 UPLOAD_URL = 'https://www.googleapis.com/upload/youtube/v3/videos'
 THUMB_URL = 'https://www.googleapis.com/upload/youtube/v3/thumbnails/set'
+CAPTION_URL = 'https://www.googleapis.com/upload/youtube/v3/captions'
 THUMB_MAX = 2 * 1024 * 1024   # YouTube: custom thumbnails up to 2 MB (JPG/PNG)
 CHUNK = 8 * 1024 * 1024
 PRIVACY = ('private', 'unlisted', 'public')
@@ -62,6 +65,22 @@ def save_tokens(t):
 def channels():
     """Signed-in channels: [dict(id, title)] (sorted by title)."""
     return sorted(({'id': k, 'title': v.get('title', k)} for k, v in load_tokens().items()), key=lambda c: c['title'].lower())
+
+
+def _norm_title(s):
+    return re.sub(r'[^0-9a-z]+', '', (s or '').lower())
+
+
+def channel_match(name):
+    """3.39: the signed-in channel a metadata.txt CHANNEL: names, or None: same title ignoring case, spaces and signs
+    ('Moon Shift' = 'moon-shift'), else the only signed-in title that contains it or is contained in it."""
+    want = _norm_title(name)
+    if not want: return None
+    ch = channels()
+    for c in ch:
+        if _norm_title(c['title']) == want or c['id'] == name: return c
+    part = [c for c in ch if want in _norm_title(c['title']) or _norm_title(c['title']) in want]
+    return part[0] if len(part) == 1 else None
 
 
 def find_channel(name_or_id=None):
@@ -153,7 +172,8 @@ def sign_in(open_browser=webbrowser.open, timeout=300, client=None):
     ch = my_channel(tok['access_token'])
     t = load_tokens()
     t[ch['id']] = dict(title=ch['title'], refresh_token=tok['refresh_token'], access_token=tok['access_token'],
-                       expires=time.time() + int(tok.get('expires_in', 3600)) - 60)
+                       expires=time.time() + int(tok.get('expires_in', 3600)) - 60,
+                       scopes=(tok.get('scope') or ' '.join(SCOPES)).split())   # 3.38: what Google granted (old tokens: none)
     save_tokens(t)
     return ch
 
@@ -186,7 +206,7 @@ def access_token(channel_id, client=None):
 
 
 # ---------------------------------------------------------------- metadata.txt
-_FIELD = re.compile(r'^(TITLE|DESCRIPTION|TAGS|AUDIENCE|PUBLISH|CATEGORY|PRIVACY|AI|THUMBNAIL)\s*:\s*(.*)$', re.I)
+_FIELD = re.compile(r'^(TITLE|DESCRIPTION|TAGS|AUDIENCE|PUBLISH|CATEGORY|PRIVACY|AI|THUMBNAIL|LANGUAGE|PLAYLIST|CHANNEL)\s*:\s*(.*)$', re.I)
 _MONTHS = {m: i + 1 for i, m in enumerate(('jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'))}
 # zone words written after the time ("5:00 AM Sydney time"); none -> the PC's own time zone
 _ZONES = {'sydney': 'Australia/Sydney', 'melbourne': 'Australia/Melbourne', 'aest': 'Australia/Sydney', 'aedt': 'Australia/Sydney',
@@ -260,13 +280,13 @@ def parse_publish(text):
 def parse_metadata(text):
     """metadata.txt -> {'full': {...}, 'short': {...}} (or {'full': {...}} without sections). Each: title, description,
     tags (list), kids (bool|None), category (id|None), privacy (or None), ai (bool|None; AI: yes/no = altered or synthetic
-    content), thumbnail (path text or ''), publish (the PUBLISH text) and publish_at (RFC 3339 UTC or None; a Short whose PUBLISH
+    content), thumbnail (path text or ''), language (LANGUAGE: code or None = en), playlist (PLAYLIST: title or ''), publish (the PUBLISH text) and publish_at (RFC 3339 UTC or None; a Short whose PUBLISH
     says 'same' takes the full video's). Sections start with a line '=== ... SHORT ... ===' (short) or any other '=== ... ==='
     (full). DESCRIPTION runs until the next field line."""
     out, cur, key = {}, None, None
     def sec(name):
         return out.setdefault(name, dict(title='', description='', tags=[], kids=None, category=None, privacy=None, ai=None,
-                                         thumbnail='', publish='', publish_at=None, _desc=[]))
+                                         thumbnail='', publish='', publish_at=None, language=None, playlist='', channel='', _desc=[]))
     for raw in (text or '').splitlines():
         line = raw.rstrip()
         m = re.match(r'^\s*===+\s*(.*?)\s*===+\s*$', line)
@@ -286,6 +306,9 @@ def parse_metadata(text):
                 yn = re.match(r'\s*(yes|y|true|1|no|n|false|0)\b', val, re.I)
                 cur['ai'] = (yn.group(1).lower() in ('yes', 'y', 'true', '1')) if yn else None
             elif key == 'THUMBNAIL': cur['thumbnail'] = val.strip('"')
+            elif key == 'LANGUAGE': cur['language'] = val.split()[0].strip('"') if val else None   # BCP-47 code: en, ar, en-US
+            elif key == 'PLAYLIST': cur['playlist'] = val.strip('"')
+            elif key == 'CHANNEL': cur['channel'] = val.strip('"\'')
             elif key == 'PUBLISH': cur['publish'] = val; cur['publish_at'] = parse_publish(val)
             if key != 'DESCRIPTION': key = None
             continue
@@ -294,6 +317,7 @@ def parse_metadata(text):
         s['description'] = '\n'.join(s.pop('_desc')).strip()
     sh, fu = out.get('short'), out.get('full')
     if sh and fu and not sh['publish_at'] and re.search(r'\bsame\b', sh['publish'], re.I): sh['publish_at'] = fu['publish_at']
+    if sh and fu and not sh['channel']: sh['channel'] = fu['channel']   # 3.39: one CHANNEL: for the video and its Short
     return out
 
 
@@ -331,7 +355,7 @@ def find_thumbnail(mp4, meta=None, meta_path=None):
 
 
 # ---------------------------------------------------------------- upload
-def video_body(title, description='', tags=(), privacy='private', kids=False, category='10', publish_at=None, ai=None):
+def video_body(title, description='', tags=(), privacy='private', kids=False, category='10', publish_at=None, ai=None, language=None):
     """The videos.insert JSON (pure). YouTube limits: title 100 chars, description 5000 bytes, tags 500 chars total.
     ai True/False -> status.containsSyntheticMedia (YouTube's 'altered or synthetic content' label); None leaves it unset.
     publish_at (RFC 3339) schedules the video; YouTube needs it Private until then."""
@@ -348,7 +372,9 @@ def video_body(title, description='', tags=(), privacy='private', kids=False, ca
     status = dict(privacyStatus=privacy, selfDeclaredMadeForKids=bool(kids))
     if ai is not None: status['containsSyntheticMedia'] = bool(ai)
     if publish_at: status.update(privacyStatus='private', publishAt=publish_at)
-    return dict(snippet=dict(title=title, description=desc, tags=keep, categoryId=str(category or '10')), status=status)
+    snippet = dict(title=title, description=desc, tags=keep, categoryId=str(category or '10'))
+    if language: snippet.update(defaultLanguage=language, defaultAudioLanguage=language)   # 3.38: LANGUAGE: (default en)
+    return dict(snippet=snippet, status=status)
 
 
 def upload(mp4, channel_id, body, progress=lambda done, total: None, cancel=None, chunk=None, retries=5):
@@ -410,12 +436,74 @@ def set_thumbnail(video_id, channel_id, image):
         raise YouTubeError(f'{e} (custom thumbnails need a verified channel: youtube.com/verify)') if st == 403 else e
 
 
-def prepare(mp4, channel=None, meta=None, privacy='private', candidates=(), overrides=None, meta_path=None, thumbnail=True, schedule=True):
+def find_captions(mp4):
+    """<video>.srt next to the mp4 (<video>_shorts.srt for a Short): the word captions Seekframe writes with a narrated render."""
+    p = os.path.splitext(mp4)[0] + '.srt'
+    return p if os.path.isfile(p) else None
+
+
+def has_force_ssl(channel_id):
+    """Did this channel's sign-in grant youtube.force-ssl (captions, playlists)? Sign-ins before 3.38 did not."""
+    return FORCE_SSL in ((load_tokens().get(channel_id) or {}).get('scopes') or [])
+
+
+def upload_captions(video_id, channel_id, srt, language='en', name='English'):
+    """captions.insert (multipart: the snippet + the .srt file; 400 quota units; scope youtube.force-ssl). -> caption id."""
+    if not os.path.isfile(srt): raise YouTubeError(f'captions not found: {srt}')
+    with open(srt, 'rb') as f: data = f.read()
+    b = 'seekframe' + secrets.token_hex(8)
+    meta = json.dumps({'snippet': {'videoId': video_id, 'language': language, 'name': name, 'isDraft': False}})
+    body = (f'--{b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{meta}\r\n'
+            f'--{b}\r\nContent-Type: application/octet-stream\r\n\r\n').encode() + data + f'\r\n--{b}--\r\n'.encode()
+    st, _, rb = _req(CAPTION_URL + '?uploadType=multipart&part=snippet', data=body, method='POST',
+                     headers={'Authorization': 'Bearer ' + access_token(channel_id), 'Content-Type': f'multipart/related; boundary={b}',
+                              'Content-Length': str(len(body))})
+    if st not in (200, 201): raise _api_error(st, rb)
+    return json.loads(rb or b'{}').get('id')
+
+
+def find_playlist(channel_id, name):
+    """The id of the channel's own playlist with that title (any case), or None (playlists.list mine=true, every page)."""
+    want, token = (name or '').strip().lower(), ''
+    while True:
+        q = dict(part='snippet', mine='true', maxResults='50', **({'pageToken': token} if token else {}))
+        st, _, body = _req(API + '/playlists?' + urllib.parse.urlencode(q), headers={'Authorization': 'Bearer ' + access_token(channel_id)})
+        if st != 200: raise _api_error(st, body)
+        d = json.loads(body)
+        for it in d.get('items') or []:
+            if (it.get('snippet') or {}).get('title', '').strip().lower() == want: return it['id']
+        token = d.get('nextPageToken')
+        if not token: return None
+
+
+def add_to_playlist(video_id, channel_id, name):
+    """playlistItems.insert into the channel's playlist called `name` (found by title; never created). -> playlist id."""
+    pid = find_playlist(channel_id, name)
+    if not pid: raise YouTubeError(f'no playlist called "{name}" on this channel (create it in YouTube Studio first)')
+    body = json.dumps({'snippet': {'playlistId': pid, 'resourceId': {'kind': 'youtube#video', 'videoId': video_id}}}).encode()
+    st, _, rb = _req(API + '/playlistItems?part=snippet', data=body, method='POST',
+                     headers={'Authorization': 'Bearer ' + access_token(channel_id), 'Content-Type': 'application/json; charset=UTF-8'})
+    if st not in (200, 201): raise _api_error(st, rb)
+    return pid
+
+
+def prepare(mp4, channel=None, meta=None, privacy='private', candidates=(), overrides=None, meta_path=None, thumbnail=True, schedule=True,
+            captions=True, playlist=True):
     """Everything an upload will send, without sending it (upload_video and the MCP preview both use this):
-    -> (channel dict, videos.insert body, thumbnail path or None, notes [str]). Raises YouTubeError (no channel, no title...)."""
+    -> (channel dict, videos.insert body, thumbnail path or None, notes [str], extras dict(language, captions (.srt path or
+    None), playlist (title or None), ok (the sign-in has youtube.force-ssl))). Raises YouTubeError (no channel, no title...)."""
     if not os.path.isfile(mp4): raise YouTubeError(f'video not found: {mp4}')
-    ch = find_channel(channel); notes = []
+    notes = []
     if meta is None: meta, meta_path = metadata_for(mp4, candidates)
+    want = (meta or {}).get('channel') if not channel else None
+    if want:   # 3.39: CHANNEL: in metadata.txt picks the channel when none is given
+        ch = channel_match(want)
+        if not ch:
+            raise YouTubeError(f'metadata.txt says CHANNEL: {want}, but no signed-in channel has that name: sign in to it '
+                               '(YouTube... > Sign in...) or choose a channel (signed in: ' + (', '.join(c['title'] for c in channels()) or 'none') + ')')
+        notes.append(f'channel {ch["title"]} from CHANNEL: in metadata.txt')
+    else:
+        ch = find_channel(channel)
     if not meta: notes.append('no metadata.txt found: the title is made from the file name, no description or tags')
     m = dict(meta or {}); m.update({k: v for k, v in (overrides or {}).items() if v is not None})
     title = m.get('title') or os.path.splitext(os.path.basename(mp4))[0].replace('_shorts', '').replace('-', ' ').replace('_', ' ').title()
@@ -424,28 +512,48 @@ def prepare(mp4, channel=None, meta=None, privacy='private', candidates=(), over
         notes.append(f'publish time {when} has passed: uploaded without a schedule'); when = None
     if schedule and not when and m.get('publish') and not m.get('publish_at'):
         notes.append(f'PUBLISH "{m["publish"]}" has no date + time: not scheduled')
+    lang = m.get('language') or 'en'
     body = video_body(title, m.get('description', ''), m.get('tags', ()), m.get('privacy') or privacy, bool(m.get('kids')),
-                      m.get('category') or '10', publish_at=when, ai=m.get('ai'))
+                      m.get('category') or '10', publish_at=when, ai=m.get('ai'), language=lang)
     img = (thumbnail if isinstance(thumbnail, str) else find_thumbnail(mp4, m, meta_path)) if thumbnail else None
     if isinstance(thumbnail, str) and not os.path.isfile(thumbnail): notes.append(f'thumbnail not found: {thumbnail}'); img = None
     if img and os.path.getsize(img) > THUMB_MAX: notes.append(f'thumbnail {os.path.basename(img)} is over 2 MB: YouTube will refuse it')
     if m.get('ai') is None: notes.append('no AI: line: the altered/synthetic content label is not sent')
-    return ch, body, img, notes
+    srt = (captions if isinstance(captions, str) else find_captions(mp4)) if captions else None
+    if isinstance(captions, str) and not os.path.isfile(captions): notes.append(f'captions not found: {captions}'); srt = None
+    pl = ((playlist if isinstance(playlist, str) else m.get('playlist')) or None) if playlist else None
+    ok = has_force_ssl(ch['id'])
+    if (srt or pl) and not ok: notes.append(SIGN_IN_AGAIN)
+    return ch, body, img, notes, dict(language=lang, captions=srt, playlist=pl, ok=ok)
 
 
 def upload_video(mp4, channel=None, meta=None, privacy='private', candidates=(), progress=lambda d, t: None, cancel=None, overrides=None,
-                 meta_path=None, thumbnail=True, schedule=True):
+                 meta_path=None, thumbnail=True, schedule=True, captions=True, playlist=True):
     """One call for the app / CLI / MCP: channel (title or id), metadata from `meta` (dict) or metadata.txt (next to the mp4 or
     in candidates), overrides (title, description, tags, kids, category, privacy, ai, publish_at, thumbnail) win.
     thumbnail: True = find_thumbnail(), a path = that image, False = none. schedule=False ignores publish_at; a time already
     past is ignored too (the video is uploaded unscheduled).
-    -> upload() result + title, channel, publish_at, thumb ('set' / None / 'error: ...'; a failed thumbnail never fails the upload)."""
-    ch, body, img, _ = prepare(mp4, channel, meta, privacy, candidates, overrides, meta_path, thumbnail, schedule)
+    captions: True = <video>.srt next to it, a path = that file, False = none (English captions); playlist: True = PLAYLIST:,
+    a title, False = none. Both need youtube.force-ssl: a channel signed in before 3.38 still uploads, and gets a note.
+    -> upload() result + title, channel, publish_at, language, thumb / captions / playlist ('set' (playlist: its title) / None /
+    'error: ...' / SIGN_IN_AGAIN; none of them ever fails the upload)."""
+    ch, body, img, _, ex = prepare(mp4, channel, meta, privacy, candidates, overrides, meta_path, thumbnail, schedule, captions, playlist)
     r = upload(mp4, ch['id'], body, progress, cancel)
-    r.update(title=body['snippet']['title'], channel=ch['title'], publish_at=body['status'].get('publishAt'), thumb=None)
+    r.update(title=body['snippet']['title'], channel=ch['title'], publish_at=body['status'].get('publishAt'), thumb=None,
+             language=ex['language'], captions=None, playlist=None)
     if img:
         try: set_thumbnail(r['id'], ch['id'], img); r['thumb'] = 'set'
         except YouTubeError as e: r['thumb'] = f'error: {e}'
+    if ex['captions']:
+        if not ex['ok']: r['captions'] = SIGN_IN_AGAIN
+        else:
+            try: upload_captions(r['id'], ch['id'], ex['captions']); r['captions'] = 'set'
+            except YouTubeError as e: r['captions'] = f'error: {e}'
+    if ex['playlist']:
+        if not ex['ok']: r['playlist'] = SIGN_IN_AGAIN
+        else:
+            try: add_to_playlist(r['id'], ch['id'], ex['playlist']); r['playlist'] = ex['playlist']
+            except YouTubeError as e: r['playlist'] = f'error: {e}'
     return r
 
 
@@ -481,6 +589,8 @@ def main(argv=None):
             print(f"uploaded to {r['channel']}: {r['title']} [{r['privacy']}]\n  {r['url']}\n  {r['studio']}")
             if r.get('publish_at'): print(f"  scheduled: {r['publish_at']} (UTC)")
             if r.get('thumb'): print(f"  thumbnail: {r['thumb']}")
+            if r.get('captions'): print(f"  captions: {r['captions']}")
+            if r.get('playlist'): print(f"  playlist: {r['playlist']}")
     except YouTubeError as e:
         print(f'ERROR: {e}'); return 1
     return 0

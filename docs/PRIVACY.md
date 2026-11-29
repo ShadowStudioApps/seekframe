@@ -35,9 +35,11 @@ Seekframe uses the YouTube API Services. By uploading with Seekframe you agree t
 [YouTube Terms of Service](https://www.youtube.com/t/terms), and Google's use of your data is governed by the
 [Google Privacy Policy](https://policies.google.com/privacy).
 
-- **Permissions requested:** `youtube.upload` (to upload the videos you choose) and `youtube.readonly` (to read your
-  channel's name and ID, so the dialog can show which channel you are uploading to). Seekframe does not read, change or
-  delete your existing videos, comments, playlists or any other data.
+- **Permissions requested:** `youtube.upload` (to upload the videos you choose), `youtube.readonly` (to read your
+  channel's name and ID, so the dialog can show which channel you are uploading to) and, since 3.38, `youtube.force-ssl`
+  (to add the captions file of a video you upload and to add that video to the playlist you name in metadata.txt; Seekframe
+  reads your playlists' titles only to find that one). Seekframe does not change or delete your existing videos, comments,
+  playlists or any other data.
 - **What is stored:** after you sign in, Seekframe stores your channel's name and ID and the OAuth refresh/access tokens in
   one file on your own computer: `%USERPROFILE%\.shadow_youtube_tokens.json`. It is never sent anywhere except back to
   Google to upload.
