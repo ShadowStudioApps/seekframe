@@ -39,7 +39,8 @@ the app is verified - choose *Advanced → Go to Seekframe*.
    the row says *no thumbnail* and why.
 6. 3.38: **Upload captions** sends `<video>.srt` next to the mp4 (`<video>_shorts.srt` for the Short; Seekframe writes it
    with every narrated render) as **English** captions, and **Add to playlist** puts the video into the playlist named by
-   `PLAYLIST:`. The *Language / captions / playlist* column shows what each row will get. Neither ever stops the upload:
+   `PLAYLIST:`. 3.40: `<video>.ar.srt` (`<video>_shorts.ar.srt` for the Short) goes up as a second, **Arabic** track
+   (language `ar`) next to the English one; a missing file is skipped. The *Language / captions / playlist* column shows what each row will get. Neither ever stops the upload:
    a missing playlist or a refused caption shows on the row.
 
 To remove Seekframe's access: [myaccount.google.com/permissions](https://myaccount.google.com/permissions) → Seekframe → Remove.

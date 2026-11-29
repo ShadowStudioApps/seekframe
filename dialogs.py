@@ -46,7 +46,7 @@ class YouTubeDialog:
         # 3.38: English captions from <video>.srt and the PLAYLIST: playlist (both need the youtube.force-ssl sign-in)
         self.capt, self.plist = tk.BooleanVar(value=True), tk.BooleanVar(value=True)
         opt2 = ttk.Frame(f); opt2.grid(row=8, column=0, columnspan=4, sticky='w', pady=(6, 0))
-        ttk.Checkbutton(opt2, text=tr('Upload captions (<video>.srt, English)'), variable=self.capt).pack(side='left')
+        ttk.Checkbutton(opt2, text=tr('Upload captions (<video>.srt English, <video>.ar.srt Arabic)'), variable=self.capt).pack(side='left')
         ttk.Checkbutton(opt2, text=tr('Add to playlist (PLAYLIST:)'), variable=self.plist).pack(side='left', padx=12)
         self.ch_box.bind('<<ComboboxSelected>>', lambda e: self.scope_note())
         ttk.Label(f, text=tr('Until Google approves the app (YouTube API audit), YouTube keeps API uploads Private.'),
@@ -111,14 +111,15 @@ class YouTubeDialog:
     def extras_text(self, it):
         """Extras column: the LANGUAGE: code (en when none), 'captions' when <video>.srt is there, the PLAYLIST: title."""
         m = it['meta'] or {}
-        parts = [m.get('language') or 'en'] + ([tr('captions')] if self.ytm.find_captions(it['mp4']) else [])
+        parts = [m.get('language') or 'en'] + ([tr('captions')] if self.ytm.find_captions(it['mp4']) else []) \
+                + ([tr('Arabic captions')] if self.ytm.find_captions_ar(it['mp4']) else [])
         if m.get('playlist'): parts.append(tr('playlist: {0}', m['playlist']))
         return ' · '.join(parts)
 
     def scope_note(self):
         """A channel signed in before 3.38 cannot add captions / playlists: say so (the upload itself still works)."""
         ch = next((c for c in self.ytm.channels() if c['title'] == self.channel.get()), None)
-        want = any(self.ytm.find_captions(i['mp4']) or (i['meta'] or {}).get('playlist') for i in self.items)
+        want = any(self.ytm.find_captions(i['mp4']) or self.ytm.find_captions_ar(i['mp4']) or (i['meta'] or {}).get('playlist') for i in self.items)
         if ch and want and not self.ytm.has_force_ssl(ch['id']):
             self.msg.config(text=tr('Sign in again (Sign in...) to add captions and playlists for {0}: its sign-in is older. Uploading still works.', ch['title']))
             return True
@@ -184,16 +185,17 @@ class YouTubeDialog:
                 try:
                     r = self.ytm.upload_video(it['mp4'], ch, it['meta'] or {}, privacy, progress=prog, cancel=self.cancel,
                                               overrides=dict(kids=kids, privacy=privacy, ai=ai), meta_path=it['src'],
-                                              thumbnail=thumb, schedule=sched, captions=capt, playlist=plist)
+                                              thumbnail=thumb, schedule=sched, captions=capt, playlist=plist, captions_ar=capt)
                     it['result'] = r; self.last = r; ok += 1
                     extra = (['scheduled'] if r.get('publish_at') else []) + (['thumbnail'] if r.get('thumb') == 'set' else [])
                     if str(r.get('thumb') or '').startswith('error'): extra.append('no thumbnail'); bad_thumb.append('Thumbnail not set: ' + r['thumb'][7:])
                     if r.get('captions') == 'set': extra.append('captions')
+                    if r.get('captions_ar') == 'set': extra.append('Arabic captions')
                     if r.get('playlist') and r['playlist'] != self.ytm.SIGN_IN_AGAIN and not str(r['playlist']).startswith('error'): extra.append('playlist')
-                    for k in ('captions', 'playlist'):
+                    for k, lab in (('captions', 'captions'), ('captions_ar', 'Arabic captions'), ('playlist', 'playlist')):
                         v = str(r.get(k) or '')
-                        if v == self.ytm.SIGN_IN_AGAIN: extra.append(f'no {k}: sign in again'); bad_thumb.append(tr('Captions and playlists need a new sign-in (Sign in...) for this channel.'))
-                        elif v.startswith('error'): extra.append(f'no {k}'); bad_thumb.append(f'{k.capitalize()} not added: ' + v[7:])
+                        if v == self.ytm.SIGN_IN_AGAIN: extra.append(f'no {lab}: sign in again'); bad_thumb.append(tr('Captions and playlists need a new sign-in (Sign in...) for this channel.'))
+                        elif v.startswith('error'): extra.append(f'no {lab}'); bad_thumb.append(f'{lab.capitalize()} not added: ' + v[7:])
                     set_row(it, f"Done ({', '.join([r.get('privacy') or privacy] + extra)})")
                     log.info('youtube upload %s -> %s %s thumb=%s publish=%s', it['mp4'], r['channel'], r['url'], r.get('thumb'), r.get('publish_at'))
                 except Exception as e:

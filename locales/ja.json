@@ -393,5 +393,7 @@
  "Language / captions / playlist": "言語 / 字幕 / 再生リスト",
  "(Save to)": "（保存先）",
  "These videos are for different channels ({0}): upload them one channel at a time.": "これらの動画は別々のチャンネル用です（{0}）: チャンネルごとにアップロードしてください。",
- "metadata.txt says CHANNEL: {0}, which is not signed in: press Sign in... for that channel.": "metadata.txt に CHANNEL: {0} とありますが、そのチャンネルはサインインしていません: そのチャンネルで「サインイン...」を押してください。"
+ "metadata.txt says CHANNEL: {0}, which is not signed in: press Sign in... for that channel.": "metadata.txt に CHANNEL: {0} とありますが、そのチャンネルはサインインしていません: そのチャンネルで「サインイン...」を押してください。",
+ "Arabic captions": "アラビア語字幕",
+ "Upload captions (<video>.srt English, <video>.ar.srt Arabic)": "字幕をアップロード（<video>.srt 英語、<video>.ar.srt アラビア語）"
 }

@@ -393,5 +393,7 @@
  "Language / captions / playlist": "भाषा / कैप्शन / प्लेलिस्ट",
  "(Save to)": "(Save to)",
  "These videos are for different channels ({0}): upload them one channel at a time.": "ये वीडियो अलग-अलग चैनलों के हैं ({0}): एक बार में एक चैनल के अपलोड करें।",
- "metadata.txt says CHANNEL: {0}, which is not signed in: press Sign in... for that channel.": "metadata.txt में CHANNEL: {0} है, जो साइन इन नहीं है: उस चैनल के लिए Sign in... दबाएँ।"
+ "metadata.txt says CHANNEL: {0}, which is not signed in: press Sign in... for that channel.": "metadata.txt में CHANNEL: {0} है, जो साइन इन नहीं है: उस चैनल के लिए Sign in... दबाएँ।",
+ "Arabic captions": "अरबी कैप्शन",
+ "Upload captions (<video>.srt English, <video>.ar.srt Arabic)": "कैप्शन अपलोड करें (<video>.srt अंग्रेज़ी, <video>.ar.srt अरबी)"
 }

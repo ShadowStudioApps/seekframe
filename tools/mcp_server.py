@@ -285,9 +285,10 @@ def upload_settings(video, channel='', privacy='private', ai='auto', thumbnail='
                 description=s['description'][:300] + ('...' if len(s['description']) > 300 else ''), tags=s['tags'], category=s['categoryId'],
                 privacy=st['privacyStatus'], made_for_kids=st['selfDeclaredMadeForKids'], ai_label=st.get('containsSyntheticMedia'),
                 publish_at_utc=st.get('publishAt'), thumbnail=img, language=s.get('defaultLanguage'), captions=ex['captions'],
-                playlist=ex['playlist'], captions_playlists_allowed=ex['ok'], notes=notes)
+                captions_ar=ex['captions_ar'], playlist=ex['playlist'], captions_playlists_allowed=ex['ok'], notes=notes)
     args = dict(mp4=video, channel=ch['id'], meta=m if m is not None else {}, privacy=privacy, overrides=ov, meta_path=mp,
-                thumbnail=img or False, schedule=schedule, captions=ex['captions'] or False, playlist=ex['playlist'] or False)
+                thumbnail=img or False, schedule=schedule, captions=ex['captions'] or False, playlist=ex['playlist'] or False,
+                captions_ar=ex['captions_ar'] or False)
     return dict(view=view, args=args)
 
 class Upload:
@@ -313,7 +314,7 @@ class Upload:
         if self.result:
             r = self.result
             out.update(url=r['url'], studio=r['studio'], privacy=r.get('privacy'), scheduled_utc=r.get('publish_at'), thumbnail=r.get('thumb'),
-                       language=r.get('language'), captions=r.get('captions'), playlist=r.get('playlist'))
+                       language=r.get('language'), captions=r.get('captions'), captions_ar=r.get('captions_ar'), playlist=r.get('playlist'))
         if self.error: out['error'] = self.error
         return out
 
@@ -546,7 +547,8 @@ def build_server():
     def shadow_upload_preview(video: str, channel: str = '', privacy: str = 'private', ai: str = 'auto', thumbnail: str = 'auto',
                               publish: str = 'auto', meta: str = '', scene: str = '') -> dict:
         """What shadow_upload WOULD send to YouTube for this mp4, without sending anything: channel, title, description,
-        tags, privacy, Made for Kids, AI label, publish time (UTC), thumbnail, language, captions (<video>.srt, English),
+        tags, privacy, Made for Kids, AI label, publish time (UTC), thumbnail, language, captions (<video>.srt, English;
+        captions_ar <video>.ar.srt, Arabic),
         playlist and notes (missing metadata, past time, a sign-in too old for captions/playlists...).
         Always call this first, show it to the owner and upload only after his yes (same arguments to shadow_upload).
         Metadata: metadata.txt next to the video (or `meta`, or next to `scene`): TITLE, DESCRIPTION, TAGS, AUDIENCE, AI,

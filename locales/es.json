@@ -393,5 +393,7 @@
  "Language / captions / playlist": "Idioma / subtítulos / lista",
  "(Save to)": "(Guardar en)",
  "These videos are for different channels ({0}): upload them one channel at a time.": "Estos vídeos son de canales distintos ({0}): súbelos canal por canal.",
- "metadata.txt says CHANNEL: {0}, which is not signed in: press Sign in... for that channel.": "metadata.txt dice CHANNEL: {0}, que no tiene la sesión iniciada: pulsa Iniciar sesión... para ese canal."
+ "metadata.txt says CHANNEL: {0}, which is not signed in: press Sign in... for that channel.": "metadata.txt dice CHANNEL: {0}, que no tiene la sesión iniciada: pulsa Iniciar sesión... para ese canal.",
+ "Arabic captions": "subtítulos en árabe",
+ "Upload captions (<video>.srt English, <video>.ar.srt Arabic)": "Subir subtítulos (<video>.srt inglés, <video>.ar.srt árabe)"
 }

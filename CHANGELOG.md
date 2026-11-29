@@ -3,6 +3,12 @@
 Every release is on the [Releases](../../releases) page with its `Seekframe-<version>-Setup.exe`. Installed copies update
 themselves: Seekframe shows **Update to vX.Y** when a new release is out.
 
+## 3.40
+- **Arabic subtitles**: `<video>.ar.srt` (and the Short's `<video>_shorts.ar.srt`) is uploaded as an Arabic caption track
+  next to the English one; a missing file is skipped. The YouTube dialog (*Arabic captions* in the row) and
+  `shadow_upload_preview` (`captions_ar`) show it. A `CHANNEL:` render also copies `<name>.ar.srt` and
+  `<name>_shorts.ar.srt` from the scene folder next to the videos.
+
 ## 3.39
 - **One folder per episode and channel**: `CHANNEL: <name>` in the metadata.txt next to a scene sends its render to
   `<Save to>\<channel>\<scene name>\` (instead of Folder / Auto). The `-short` scene's Short lands in the same folder,

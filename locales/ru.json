@@ -393,5 +393,7 @@
  "Language / captions / playlist": "Язык / субтитры / плейлист",
  "(Save to)": "(Сохранять в)",
  "These videos are for different channels ({0}): upload them one channel at a time.": "Эти видео для разных каналов ({0}): загружайте по одному каналу.",
- "metadata.txt says CHANNEL: {0}, which is not signed in: press Sign in... for that channel.": "В metadata.txt указано CHANNEL: {0}, но вход в этот канал не выполнен: нажмите «Войти...» для него."
+ "metadata.txt says CHANNEL: {0}, which is not signed in: press Sign in... for that channel.": "В metadata.txt указано CHANNEL: {0}, но вход в этот канал не выполнен: нажмите «Войти...» для него.",
+ "Arabic captions": "арабские субтитры",
+ "Upload captions (<video>.srt English, <video>.ar.srt Arabic)": "Загрузить субтитры (<video>.srt английские, <video>.ar.srt арабские)"
 }

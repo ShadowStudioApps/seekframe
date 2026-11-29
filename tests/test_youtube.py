@@ -247,6 +247,11 @@ check('body (3.38): no LANGUAGE: -> defaultLanguage + defaultAudioLanguage en', 
 srt = os.path.splitext(full_mp4)[0] + '.srt'
 open(srt, 'w', encoding='utf-8').write('1\n00:00:00,000 --> 00:00:01,500\nHello there\n')
 check('find_captions: <video>.srt next to the mp4; the Short has none', yt.find_captions(full_mp4) == srt and yt.find_captions(short_mp4) is None)
+ar_srt = os.path.splitext(full_mp4)[0] + '.ar.srt'; ar_short = os.path.splitext(short_mp4)[0] + '.ar.srt'
+open(ar_srt, 'w', encoding='utf-8').write('1\n00:00:00,000 --> 00:00:01,500\nمرحبا\n')
+open(ar_short, 'w', encoding='utf-8').write('1\n00:00:00,000 --> 00:00:01,000\nقصير\n')
+check('find_captions_ar (3.40): <video>.ar.srt and <video>_shorts.ar.srt; English stays <video>.srt', yt.find_captions_ar(full_mp4) == ar_srt
+      and yt.find_captions_ar(short_mp4) == ar_short and yt.find_captions(full_mp4) == srt)
 meta3 = dict(fm); meta3.update(language='ar', playlist='moon songs')
 S['captions'] = []; S['pl_items'] = []
 r = again(meta=meta3, thumbnail=False)
@@ -254,25 +259,37 @@ check('upload (3.38): LANGUAGE: ar -> defaultLanguage + defaultAudioLanguage ar'
       and S['meta']['snippet'].get('defaultAudioLanguage') == 'ar' and r['language'] == 'ar', S['meta']['snippet'])
 cap = S['captions'][0] if S['captions'] else {}
 check('upload (3.38): <video>.srt sent as English captions (captions.insert multipart: snippet + file, signed in)', r['captions'] == 'set'
-      and len(S['captions']) == 1 and 'uploadType=multipart' in cap['path'] and cap['ctype'].startswith('multipart/related; boundary=')
+      and len(S['captions']) == 2 and 'uploadType=multipart' in cap['path'] and cap['ctype'].startswith('multipart/related; boundary=')
       and b'"videoId": "VID123"' in cap['body'] and b'"language": "en"' in cap['body'] and b'Hello there' in cap['body']
       and cap['auth'] == 'Bearer AT2', (r.get('captions'), cap.get('path')))
+cap_ar = S['captions'][1] if len(S['captions']) > 1 else {}
+check('upload (3.40): <video>.ar.srt sent as a second track, language ar, after the English one', r['captions_ar'] == 'set'
+      and len(S['captions']) == 2 and b'"language": "ar"' in cap_ar['body'] and 'مرحبا'.encode() in cap_ar['body']
+      and b'"videoId": "VID123"' in cap_ar['body'], (r.get('captions_ar'), len(S['captions'])))
 check('upload (3.38): added to the playlist found by title (any case, second page)', r['playlist'] == 'moon songs'
       and S['pl_items'] == [{'playlistId': 'PL2', 'resourceId': {'kind': 'youtube#video', 'videoId': 'VID123'}}], (r.get('playlist'), S['pl_items']))
 S['captions'] = []; S['pl_items'] = []
-r = again(meta=dict(meta3, playlist='No Such List'), thumbnail=False, captions=False)
+r = again(meta=dict(meta3, playlist='No Such List'), thumbnail=False, captions=False, captions_ar=False)
 check('upload (3.38): an unknown playlist never fails the upload, says why; captions=False sends none', r['id'] == 'VID123'
       and r['playlist'].startswith('error') and 'No Such List' in r['playlist'] and not S['pl_items'] and not S['captions'] and r['captions'] is None, r)
+os.rename(srt, srt + '.off'); S['captions'] = []
+r = again(meta=dict(meta3, playlist=''), thumbnail=False)
+check('upload (3.40): only the Arabic file there -> only the Arabic track; no English one', r['captions'] is None and r['captions_ar'] == 'set'
+      and len(S['captions']) == 1 and b'"language": "ar"' in S['captions'][0]['body'], (r.get('captions'), r.get('captions_ar')))
+os.rename(srt + '.off', srt); os.remove(ar_srt); S['captions'] = []
+r = again(meta=dict(meta3, playlist=''), thumbnail=False)
+check('upload (3.40): no .ar.srt -> skipped, English only', r['captions'] == 'set' and r['captions_ar'] is None and len(S['captions']) == 1)
+open(ar_srt, 'w', encoding='utf-8').write('1\n00:00:00,000 --> 00:00:01,500\nمرحبا\n')
 t = yt.load_tokens(); t['UC_moon'].pop('scopes', None); yt.save_tokens(t)   # a sign-in from before 3.38
 notes = yt.prepare(full_mp4, 'Moon Shift', meta3)[3]
 check('old sign-in: the preview notes say to sign in again for captions/playlists', yt.SIGN_IN_AGAIN in notes, notes)
 S['captions'] = []; S['pl_items'] = []
 r = again(meta=meta3, thumbnail=False)
 check('old sign-in: the video still uploads; captions / playlist say "sign in again", nothing sent for them', r['id'] == 'VID123'
-      and bytes(S['received']) == data and r['captions'] == yt.SIGN_IN_AGAIN and r['playlist'] == yt.SIGN_IN_AGAIN
+      and bytes(S['received']) == data and r['captions'] == yt.SIGN_IN_AGAIN and r['playlist'] == yt.SIGN_IN_AGAIN and r['captions_ar'] == yt.SIGN_IN_AGAIN
       and not S['captions'] and not S['pl_items'] and 'sign in again' in yt.SIGN_IN_AGAIN, r)
 t = yt.load_tokens(); t['UC_moon']['scopes'] = list(yt.SCOPES); yt.save_tokens(t)
-os.remove(srt)
+os.remove(srt); os.remove(ar_srt)
 
 # ---------------------------------------------------------------- MCP: shadow_upload_preview / shadow_upload (tools/mcp_server.py)
 t = yt.load_tokens(); t['UC_moon'].update(refresh_token='RT1', expires=0); yt.save_tokens(t)
@@ -290,6 +307,7 @@ check('mcp preview (3.38): language en, no captions file, no playlist, allowed',
 pv2 = ms.upload_settings(short_mp4, scene=os.path.join(song, 'x.html'), ai='no', thumbnail='none', publish='2030-01-02 05:00 UTC')['view']
 check('mcp preview: Short section, ai=no, thumbnail=none, publish text -> UTC + Private', pv2['title'] == sm['title'] and pv2['ai_label'] is False
       and pv2['thumbnail'] is None and pv2['publish_at_utc'] == '2030-01-02T05:00:00Z' and pv2['privacy'] == 'private', pv2)
+check('mcp preview (3.40): the Short shows its own Arabic captions file, the full video none', pv2['captions_ar'] == ar_short and pv['captions_ar'] is None, (pv.get('captions_ar'), pv2.get('captions_ar')))
 for bad, why in ((dict(video=os.path.join(out, 'x.mov')), '.mp4'), (dict(video=full_mp4, publish='tomorrow'), 'no date'),
                  (dict(video=full_mp4, ai='maybe'), "'auto'"), (dict(video=full_mp4, channel='Waddle Club'), 'not signed in'),
                  (dict(video=os.path.join(out, 'gone.mp4')), 'not found'), (dict(video=full_mp4, meta=os.path.join(tmp, 'none.txt')), 'not found')):
@@ -325,9 +343,9 @@ try:
     check('dialog items: the rendered videos of the rows (missing files skipped)', a.youtube_items() == [(full_mp4, scene), (short_mp4, scene)], a.youtube_items())
     calls = []
     def fake_upload(mp4, channel=None, meta=None, privacy='private', candidates=(), progress=lambda d, t: None, cancel=None, overrides=None,
-                    meta_path=None, thumbnail=True, schedule=True, captions=True, playlist=True):
+                    meta_path=None, thumbnail=True, schedule=True, captions=True, playlist=True, captions_ar=True):
         calls.append(dict(mp4=os.path.basename(mp4), channel=channel, title=(meta or {}).get('title'), meta_path=meta_path,
-                          thumbnail=thumbnail, schedule=schedule, captions=captions, playlist=playlist, **(overrides or {})))
+                          thumbnail=thumbnail, schedule=schedule, captions=captions, playlist=playlist, captions_ar=captions_ar, **(overrides or {})))
         progress(5, 10); progress(10, 10)
         sh = mp4.endswith('_shorts.mp4')
         return dict(id='V' + str(len(calls)), url='u', studio='https://studio.youtube.com/video/V/edit', privacy='private', title='t', channel=channel,
@@ -357,6 +375,8 @@ try:
     d.tree.set(d.items[0]['iid'], 'extras', d.extras_text(d.items[0]))
     check('dialog (3.38): Extras shows captions (<video>.srt) and the playlist', d.tree.set(d.items[0]['iid'], 'extras') == 'en · captions · playlist: Moon Songs',
           d.tree.set(d.items[0]['iid'], 'extras'))
+    check('dialog (3.40): the Short row shows its Arabic captions', 'Arabic captions' in d.extras_text(d.items[1]), d.extras_text(d.items[1]))
+    check('dialog (3.40): Upload captions covers both tracks (captions_ar passed)', all(c.get('captions_ar') is True for c in calls), calls)
     check('dialog (3.38): a channel signed in before 3.38 gets the "sign in again" note', d.scope_note() and 'Sign in again' in d.msg.cget('text'), d.msg.cget('text'))
     t = yt.load_tokens(); t['UC_moon']['scopes'] = list(yt.SCOPES); yt.save_tokens(t)
     d.msg.config(text=''); check('dialog (3.38): no note once signed in with the new permission', not d.scope_note() and d.msg.cget('text') == '')

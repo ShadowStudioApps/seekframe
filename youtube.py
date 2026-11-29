@@ -442,6 +442,12 @@ def find_captions(mp4):
     return p if os.path.isfile(p) else None
 
 
+def find_captions_ar(mp4):
+    """3.40: <video>.ar.srt next to the mp4 (<video>_shorts.ar.srt for the Short): the Arabic caption track, or None."""
+    p = os.path.splitext(mp4)[0] + '.ar.srt'
+    return p if os.path.isfile(p) else None
+
+
 def has_force_ssl(channel_id):
     """Did this channel's sign-in grant youtube.force-ssl (captions, playlists)? Sign-ins before 3.38 did not."""
     return FORCE_SSL in ((load_tokens().get(channel_id) or {}).get('scopes') or [])
@@ -488,10 +494,11 @@ def add_to_playlist(video_id, channel_id, name):
 
 
 def prepare(mp4, channel=None, meta=None, privacy='private', candidates=(), overrides=None, meta_path=None, thumbnail=True, schedule=True,
-            captions=True, playlist=True):
+            captions=True, playlist=True, captions_ar=True):
     """Everything an upload will send, without sending it (upload_video and the MCP preview both use this):
     -> (channel dict, videos.insert body, thumbnail path or None, notes [str], extras dict(language, captions (.srt path or
-    None), playlist (title or None), ok (the sign-in has youtube.force-ssl))). Raises YouTubeError (no channel, no title...)."""
+    None), captions_ar (3.40: the .ar.srt path or None), playlist (title or None), ok (the sign-in has youtube.force-ssl))).
+    Raises YouTubeError (no channel, no title...)."""
     if not os.path.isfile(mp4): raise YouTubeError(f'video not found: {mp4}')
     notes = []
     if meta is None: meta, meta_path = metadata_for(mp4, candidates)
@@ -521,26 +528,30 @@ def prepare(mp4, channel=None, meta=None, privacy='private', candidates=(), over
     if m.get('ai') is None: notes.append('no AI: line: the altered/synthetic content label is not sent')
     srt = (captions if isinstance(captions, str) else find_captions(mp4)) if captions else None
     if isinstance(captions, str) and not os.path.isfile(captions): notes.append(f'captions not found: {captions}'); srt = None
+    ar = (captions_ar if isinstance(captions_ar, str) else find_captions_ar(mp4)) if captions_ar else None
+    if isinstance(captions_ar, str) and not os.path.isfile(captions_ar): notes.append(f'Arabic captions not found: {captions_ar}'); ar = None
     pl = ((playlist if isinstance(playlist, str) else m.get('playlist')) or None) if playlist else None
     ok = has_force_ssl(ch['id'])
-    if (srt or pl) and not ok: notes.append(SIGN_IN_AGAIN)
-    return ch, body, img, notes, dict(language=lang, captions=srt, playlist=pl, ok=ok)
+    if (srt or ar or pl) and not ok: notes.append(SIGN_IN_AGAIN)
+    return ch, body, img, notes, dict(language=lang, captions=srt, captions_ar=ar, playlist=pl, ok=ok)
 
 
 def upload_video(mp4, channel=None, meta=None, privacy='private', candidates=(), progress=lambda d, t: None, cancel=None, overrides=None,
-                 meta_path=None, thumbnail=True, schedule=True, captions=True, playlist=True):
+                 meta_path=None, thumbnail=True, schedule=True, captions=True, playlist=True, captions_ar=True):
     """One call for the app / CLI / MCP: channel (title or id), metadata from `meta` (dict) or metadata.txt (next to the mp4 or
     in candidates), overrides (title, description, tags, kids, category, privacy, ai, publish_at, thumbnail) win.
     thumbnail: True = find_thumbnail(), a path = that image, False = none. schedule=False ignores publish_at; a time already
     past is ignored too (the video is uploaded unscheduled).
     captions: True = <video>.srt next to it, a path = that file, False = none (English captions); playlist: True = PLAYLIST:,
-    a title, False = none. Both need youtube.force-ssl: a channel signed in before 3.38 still uploads, and gets a note.
+    a title, False = none. captions_ar (3.40): True = <video>.ar.srt (an Arabic track next to the English one), a path, False.
+    These need youtube.force-ssl: a channel signed in before 3.38 still uploads, and gets a note.
     -> upload() result + title, channel, publish_at, language, thumb / captions / playlist ('set' (playlist: its title) / None /
     'error: ...' / SIGN_IN_AGAIN; none of them ever fails the upload)."""
-    ch, body, img, _, ex = prepare(mp4, channel, meta, privacy, candidates, overrides, meta_path, thumbnail, schedule, captions, playlist)
+    ch, body, img, _, ex = prepare(mp4, channel, meta, privacy, candidates, overrides, meta_path, thumbnail, schedule, captions, playlist,
+                                   captions_ar)
     r = upload(mp4, ch['id'], body, progress, cancel)
     r.update(title=body['snippet']['title'], channel=ch['title'], publish_at=body['status'].get('publishAt'), thumb=None,
-             language=ex['language'], captions=None, playlist=None)
+             language=ex['language'], captions=None, captions_ar=None, playlist=None)
     if img:
         try: set_thumbnail(r['id'], ch['id'], img); r['thumb'] = 'set'
         except YouTubeError as e: r['thumb'] = f'error: {e}'
@@ -549,6 +560,11 @@ def upload_video(mp4, channel=None, meta=None, privacy='private', candidates=(),
         else:
             try: upload_captions(r['id'], ch['id'], ex['captions']); r['captions'] = 'set'
             except YouTubeError as e: r['captions'] = f'error: {e}'
+    if ex['captions_ar']:   # 3.40: the Arabic track (language ar) next to the English one
+        if not ex['ok']: r['captions_ar'] = SIGN_IN_AGAIN
+        else:
+            try: upload_captions(r['id'], ch['id'], ex['captions_ar'], language='ar', name='العربية'); r['captions_ar'] = 'set'
+            except YouTubeError as e: r['captions_ar'] = f'error: {e}'
     if ex['playlist']:
         if not ex['ok']: r['playlist'] = SIGN_IN_AGAIN
         else:
@@ -590,6 +606,7 @@ def main(argv=None):
             if r.get('publish_at'): print(f"  scheduled: {r['publish_at']} (UTC)")
             if r.get('thumb'): print(f"  thumbnail: {r['thumb']}")
             if r.get('captions'): print(f"  captions: {r['captions']}")
+            if r.get('captions_ar'): print(f"  Arabic captions: {r['captions_ar']}")
             if r.get('playlist'): print(f"  playlist: {r['playlist']}")
     except YouTubeError as e:
         print(f'ERROR: {e}'); return 1

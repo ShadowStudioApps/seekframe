@@ -393,5 +393,7 @@
  "Language / captions / playlist": "Langue / sous-titres / playlist",
  "(Save to)": "(Enregistrer dans)",
  "These videos are for different channels ({0}): upload them one channel at a time.": "Ces vidéos sont pour des chaînes différentes ({0}) : envoyez-les une chaîne à la fois.",
- "metadata.txt says CHANNEL: {0}, which is not signed in: press Sign in... for that channel.": "metadata.txt indique CHANNEL: {0}, qui n'est pas connectée : cliquez sur Se connecter... pour cette chaîne."
+ "metadata.txt says CHANNEL: {0}, which is not signed in: press Sign in... for that channel.": "metadata.txt indique CHANNEL: {0}, qui n'est pas connectée : cliquez sur Se connecter... pour cette chaîne.",
+ "Arabic captions": "sous-titres arabes",
+ "Upload captions (<video>.srt English, <video>.ar.srt Arabic)": "Envoyer les sous-titres (<video>.srt anglais, <video>.ar.srt arabe)"
 }

@@ -33,6 +33,8 @@ try:
     for i in (1, 2, 3): open(os.path.join(ep, f'salty_thumb_v{i}.jpg'), 'wb').write(b'\xff\xd8thumb%d' % i)
     open(os.path.join(ep, 'other_thumb_v1.jpg'), 'wb').write(b'x')
     open(os.path.join(ep, 'metadata.txt'), 'w', encoding='utf-8').write(META)
+    for n, txt in (('salty.ar.srt', 'مرحبا'), ('salty_shorts.ar.srt', 'قصير')):   # 3.40 Arabic captions of the video and the Short
+        open(os.path.join(ep, n), 'w', encoding='utf-8').write(f'1\n00:00:00,000 --> 00:00:01,000\n{txt}\n')
     # H1
     check('H1 CHANNEL: read from metadata.txt next to the scene (also for the -short scene)', sp.scene_channel(full) == 'Bright Questions' == sp.scene_channel(short))
     odd = os.path.join(TMP, 'odd'); os.makedirs(odd); open(os.path.join(odd, 'a.html'), 'w').close()
@@ -51,7 +53,7 @@ try:
     check('H3 the video and its Short share <channel>\\<name>', sp.output_place(full, False, m) == (os.path.join('Bright Questions', 'salty'), 'salty')
           and sp.output_place(short, True, m) == (os.path.join('Bright Questions', 'salty'), 'salty_shorts'), (sp.output_place(full, False, m), sp.output_place(short, True, m)))
     check('H3 channel_files: only this episode\'s thumbnails + metadata.txt', [os.path.basename(p) for p in sp.channel_files(short)]
-          == ['salty_thumb_v1.jpg', 'salty_thumb_v2.jpg', 'salty_thumb_v3.jpg', 'metadata.txt'], sp.channel_files(short))
+          == ['salty_thumb_v1.jpg', 'salty_thumb_v2.jpg', 'salty_thumb_v3.jpg', 'salty.ar.srt', 'salty_shorts.ar.srt', 'metadata.txt'], sp.channel_files(short))
     # H4 real renders
     import app, no_dialogs
     app.LOG = os.path.join(TMP, 'l.log'); app.close_log(); no_dialogs.block(app)
@@ -62,10 +64,10 @@ try:
     have = sorted(os.listdir(d)) if os.path.isdir(d) else []
     check('H4 both renders done, into <Save to>\\Bright Questions\\salty', r1['status'] == r2['status'] == 'done'
           and r1['mp4'] == os.path.join(d, 'salty.mp4') and r2['mp4'] == os.path.join(d, 'salty_shorts.mp4'), (r1['error'], r2['error'], r1['mp4'], r2['mp4']))
-    check('H4 one folder: video + Short + 3 thumbnails + metadata.txt', {'salty.mp4', 'salty_shorts.mp4', 'salty_thumb_v1.jpg', 'salty_thumb_v2.jpg',
-          'salty_thumb_v3.jpg', 'metadata.txt'} <= set(have) and 'other_thumb_v1.jpg' not in have, have)
+    check('H4 one folder: video + Short + 3 thumbnails + both Arabic .srt + metadata.txt', {'salty.mp4', 'salty_shorts.mp4', 'salty_thumb_v1.jpg',
+          'salty_thumb_v2.jpg', 'salty_thumb_v3.jpg', 'salty.ar.srt', 'salty_shorts.ar.srt', 'metadata.txt'} <= set(have) and 'other_thumb_v1.jpg' not in have, have)
     check('H4 copied files are the originals (byte for byte); the second render copies nothing again', open(os.path.join(d, 'salty_thumb_v2.jpg'), 'rb').read() == b'\xff\xd8thumb2'
-          and len(r1.get('copied') or []) == 4 and not r2.get('copied'), (r1.get('copied'), r2.get('copied')))
+          and len(r1.get('copied') or []) == 6 and not r2.get('copied'), (r1.get('copied'), r2.get('copied')))
     plain = os.path.join(TMP, 'plain'); os.makedirs(plain); pf = os.path.join(plain, 'plain.html'); shutil.copyfile(FIX, pf)
     open(os.path.join(plain, 'plain_thumb_v1.jpg'), 'wb').write(b'x')
     r3 = app.render_scene(pf, DRAFT, out, dict(opts))
@@ -82,6 +84,8 @@ try:
     ch, body, img, notes, ex = yt.prepare(r2['mp4'], None, None, thumbnail=False)
     check('H5 prepare: no channel given -> CHANNEL: from the metadata.txt next to the Short; its Short title', ch['id'] == 'UC_bq'
           and body['snippet']['title'] == 'Salty sea #shorts' and any('CHANNEL' in n for n in notes), (ch, body['snippet']['title'], notes))
+    check('H5 (3.40) the copied Arabic captions are what the upload of each video sends', ex['captions_ar'] == os.path.join(d, 'salty_shorts.ar.srt')
+          and yt.prepare(r1['mp4'], None, None, thumbnail=False)[4]['captions_ar'] == os.path.join(d, 'salty.ar.srt'), ex)
     check('H5 prepare: a channel chosen by hand wins', yt.prepare(r2['mp4'], 'Moon Shift Music', None, thumbnail=False)[0]['id'] == 'UC_moon')
     try: yt.prepare(r2['mp4'], None, dict(title='x', channel='Waddle Club')); check('H5 unknown CHANNEL refused', False)
     except yt.YouTubeError as e: check('H5 unknown CHANNEL refused, saying to sign in and naming the signed-in ones', 'no signed-in channel' in str(e) and 'Sign in' in str(e) and 'Bright Questions' in str(e), e)

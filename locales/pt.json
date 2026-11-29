@@ -393,5 +393,7 @@
  "Language / captions / playlist": "Idioma / legendas / playlist",
  "(Save to)": "(Salvar em)",
  "These videos are for different channels ({0}): upload them one channel at a time.": "Estes vídeos são de canais diferentes ({0}): envie um canal de cada vez.",
- "metadata.txt says CHANNEL: {0}, which is not signed in: press Sign in... for that channel.": "O metadata.txt diz CHANNEL: {0}, que não está conectado: clique em Entrar... para esse canal."
+ "metadata.txt says CHANNEL: {0}, which is not signed in: press Sign in... for that channel.": "O metadata.txt diz CHANNEL: {0}, que não está conectado: clique em Entrar... para esse canal.",
+ "Arabic captions": "legendas em árabe",
+ "Upload captions (<video>.srt English, <video>.ar.srt Arabic)": "Enviar legendas (<video>.srt inglês, <video>.ar.srt árabe)"
 }

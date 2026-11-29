@@ -393,5 +393,7 @@
  "Language / captions / playlist": "语言 / 字幕 / 播放列表",
  "(Save to)": "（保存位置）",
  "These videos are for different channels ({0}): upload them one channel at a time.": "这些视频属于不同频道（{0}）：请一次上传一个频道的视频。",
- "metadata.txt says CHANNEL: {0}, which is not signed in: press Sign in... for that channel.": "metadata.txt 中写着 CHANNEL: {0}，但该频道未登录：请为该频道点击“登录...”。"
+ "metadata.txt says CHANNEL: {0}, which is not signed in: press Sign in... for that channel.": "metadata.txt 中写着 CHANNEL: {0}，但该频道未登录：请为该频道点击“登录...”。",
+ "Arabic captions": "阿拉伯语字幕",
+ "Upload captions (<video>.srt English, <video>.ar.srt Arabic)": "上传字幕（<video>.srt 英语，<video>.ar.srt 阿拉伯语）"
 }

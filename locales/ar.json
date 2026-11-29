@@ -393,5 +393,7 @@
  "Language / captions / playlist": "اللغة / الترجمة / قائمة التشغيل",
  "(Save to)": "(مجلد الحفظ)",
  "These videos are for different channels ({0}): upload them one channel at a time.": "هذه الفيديوهات لقنوات مختلفة ({0}): ارفعها قناةً قناة.",
- "metadata.txt says CHANNEL: {0}, which is not signed in: press Sign in... for that channel.": "ملف metadata.txt يقول CHANNEL: {0}، وهذه القناة غير مسجّلة الدخول: اضغط «تسجيل الدخول...» لتلك القناة."
+ "metadata.txt says CHANNEL: {0}, which is not signed in: press Sign in... for that channel.": "ملف metadata.txt يقول CHANNEL: {0}، وهذه القناة غير مسجّلة الدخول: اضغط «تسجيل الدخول...» لتلك القناة.",
+ "Arabic captions": "ترجمة عربية",
+ "Upload captions (<video>.srt English, <video>.ar.srt Arabic)": "رفع الترجمة (<video>.srt إنجليزية، <video>.ar.srt عربية)"
 }

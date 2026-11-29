@@ -134,13 +134,15 @@ def scene_channel(scene_path):
 
 def channel_files(scene_path):
     """What a CHANNEL: render copies next to its mp4s: <name>_thumb_v*.jpg/.png next to the scene (name without the Short
-    marker, so the -short scene brings the same ones) and that metadata.txt."""
+    marker, so the -short scene brings the same ones), 3.40 <name>.ar.srt + <name>_shorts.ar.srt (the Arabic captions the
+    upload sends) and that metadata.txt."""
     folder = os.path.dirname(os.path.abspath(scene_path)); name = strip_short_marker(scene_folder_name(scene_path))
     pat = re.compile(re.escape(name) + r'_thumb_v\d*\.(jpe?g|png)$', re.I)
     try: hits = sorted(os.path.join(folder, f) for f in os.listdir(folder) if pat.match(f))
     except OSError: hits = []
+    srt = [p for p in (os.path.join(folder, name + '.ar.srt'), os.path.join(folder, name + '_shorts.ar.srt')) if os.path.isfile(p)]
     meta = scene_metadata(scene_path)
-    return hits + ([meta] if meta else [])
+    return hits + srt + ([meta] if meta else [])
 
 def copy_channel_files(scene_path, dest_folder):
     """Copy channel_files() into dest_folder (only when missing there or older): one folder = video + Short + thumbnails +
