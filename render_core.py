@@ -1,6 +1,6 @@
 """Shadow rendering engine: HTML scene -> frames -> audio -> MP4. No GUI code here."""
-VERSION = "3.40"
-import base64, collections, functools, urllib.parse, http.server, os, shutil, subprocess, sys, tempfile, threading, time, wave, array
+VERSION = "3.41"
+import base64, collections, functools, urllib.parse, http.server, os, shutil, subprocess, sys, tempfile, threading, time, wave
 
 NOWIN = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 FORMATS = {'16:9 (YouTube)': False, '9:16 (Shorts)': True}
@@ -328,6 +328,50 @@ class _FrameSink:
                 self.written += 1
             self.cond.notify_all(); return 204
 
+# 3.41: the sound stays in the page and reaches Python as 16-bit PCM in small binary POSTs, written straight into the wav.
+# Before, one evaluate returned the whole track as base64: a 665 s scene gave a 341 MB string and Playwright's own driver
+# (node) ran out of memory taking it (TargetClosedError; measured: renderOffline and the narration mix both finished).
+AUDIO_CHUNK = 1 << 20   # samples per POST (2 MB, about 11 s of 48 kHz stereo)
+AUDIO_JS = """async (o) => {
+  let r = await SOUND.renderOffline((k) => window.STYLE_SOUND(k), window.DURATION, 48000, {voiceover: false});
+  let f = r.inter; r = null;
+  const total = f.length, out = new Int16Array(Math.min(o.chunk, total));
+  for (let at = 0, i = 0; at < total; at += o.chunk, i++) {
+    const n = Math.min(o.chunk, total - at);
+    for (let j = 0; j < n; j++) out[j] = Math.max(-1, Math.min(1, f[at + j])) * 32767;
+    for (let t = 0; ; t++) {
+      try { const res = await fetch(o.url, {method: 'POST', body: out.subarray(0, n), headers: {'X-Chunk': String(i)}});
+            if (res.ok) break; if (res.status === 409) return -1; throw new Error('HTTP ' + res.status); }
+      catch (e) { if (t >= 5) throw e; await new Promise(w => setTimeout(w, 100 * (t + 1))); }
+    }
+  }
+  f = null; if (window.gc) window.gc();   // this page captures frames next: give the track's memory back first
+  return total;
+}"""
+
+class _AudioSink:
+    """Receives the sound's PCM chunks (one page, in order) and appends them to a 48 kHz stereo 16-bit wav."""
+    def __init__(self, cancel=None):
+        self.path = '/__shadow_audio/' + os.urandom(8).hex(); self.cancel = cancel
+        self.lock = threading.Lock(); self.wf = None; self.next = self.samples = 0; self.error = None
+    def open(self, path):
+        with self.lock:
+            self.wf = wave.open(path, 'wb'); self.wf.setnchannels(2); self.wf.setsampwidth(2); self.wf.setframerate(48000)
+            self.next = self.samples = 0; self.error = None
+    def put(self, i, data):
+        """-> HTTP status: 204 written (also a repeat of a written chunk), 409 cancelled / closed, 500 the wav failed."""
+        with self.lock:
+            if self.wf is None or (self.cancel is not None and self.cancel.is_set()): return 409
+            if 0 <= i < self.next: return 204
+            if i != self.next: raise ValueError(i)
+            try: self.wf.writeframesraw(data)
+            except (OSError, wave.Error) as e: self.error = e; return 500
+            self.next += 1; self.samples += len(data) // 2; return 204
+    def close(self):
+        with self.lock:
+            wf, self.wf = self.wf, None
+            if wf is not None: wf.close()
+
 def _part_path(out_mp4):
     """The file ffmpeg writes while rendering; renamed to out_mp4 only when everything succeeded."""
     root, ext = os.path.splitext(os.path.abspath(out_mp4))
@@ -354,15 +398,16 @@ def render(html_path, out_mp4, preset, fps=30, progress=lambda *_: None, cancel=
     cw, ch = (round(w * 9 / 16), w) if vertical else (w, round(w * 9 / 16))
     tmp = tempfile.mkdtemp(prefix=TEMP_PREFIXES[0]); mark_temp_owner(tmp)
     part = _part_path(out_mp4); proc = None
-    sink = _FrameSink()
+    sink = _FrameSink(); sound_sink = _AudioSink(cancel)
     class Q(http.server.SimpleHTTPRequestHandler):
         protocol_version = 'HTTP/1.1'   # keep-alive: a few connections for thousands of frame POSTs (no port exhaustion)
         def log_message(self, *a, **k): pass
         def do_POST(self):
             n = int(self.headers.get('Content-Length') or 0); data = self.rfile.read(n)
-            if self.path != sink.path: self.send_response(404)
+            to = {sink.path: (sink, 'X-Frame'), sound_sink.path: (sound_sink, 'X-Chunk')}.get(self.path)
+            if to is None: self.send_response(404)
             else:
-                try: code = sink.put(int(self.headers.get('X-Frame', '-1')), data)
+                try: code = to[0].put(int(self.headers.get(to[1], '-1')), data)
                 except ValueError: code = 400
                 self.send_response(code)
             self.send_header('Content-Length', '0'); self.end_headers()
@@ -409,13 +454,13 @@ def render(html_path, out_mp4, preset, fps=30, progress=lambda *_: None, cancel=
             aud = os.path.join(tmp, 'audio.wav')
             if sound == 'generated':
                 progress('audio', 0, 1)
-                b64 = pg.evaluate('''async()=>{const o=await SOUND.renderOffline((k)=>window.STYLE_SOUND(k), window.DURATION, 48000, {voiceover:false});
-                  const u=new Uint8Array(o.inter.buffer); let s=''; for(let i=0;i<u.length;i+=32768) s+=String.fromCharCode.apply(null,u.subarray(i,i+32768)); return btoa(s)}''')
-                f32 = array.array('f'); f32.frombytes(base64.b64decode(b64))
-                i16 = array.array('h', (int(max(-1.0, min(1.0, v)) * 32767) for v in f32))
                 raw = os.path.join(tmp, 'raw.wav')
-                with wave.open(raw, 'wb') as wf:
-                    wf.setnchannels(2); wf.setsampwidth(2); wf.setframerate(48000); wf.writeframes(i16.tobytes())
+                sound_sink.open(raw)
+                try: total = pg.evaluate(AUDIO_JS, dict(url=sound_sink.path, chunk=AUDIO_CHUNK))
+                finally: sound_sink.close()
+                if cancel is not None and cancel.is_set(): raise Cancelled()
+                if sound_sink.error is not None: raise RuntimeError(f'could not write the sound to the temp folder: {sound_sink.error}')
+                if total != sound_sink.samples: raise RuntimeError(f'the sound arrived incomplete ({sound_sink.samples} of {total} samples)')
                 _ff([ffmpeg, '-y', '-i', raw, '-af', loudnorm_af(lufs), '-ar', '48000', aud])
             elif sound == 'file':
                 if not audio_file or not os.path.exists(audio_file): raise RuntimeError('Audio file not found')

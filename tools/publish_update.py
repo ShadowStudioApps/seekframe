@@ -11,7 +11,7 @@ except Exception: pass
 import updater
 
 TESTS = ['test_queue_logic', 'test_qc_parse', 'test_updater', 'test_theme', 'test_capture', 'test_make_words', 'test_narrate_build', 'test_audio_encode',
-         'test_qc_run', 'test_narrate_render', 'regression', 'test_queue_gui', 'test_queue_extras', 'test_assistant', 'test_youtube', 'test_scene_check', 'test_loudness', 'test_cleanup_browser', 'test_project', 'test_parallel_capture', 'test_color_determinism', 'test_video_song', 'test_ai_tasks', 'test_i18n', 'test_sidebar', 'test_ai_clients', 'test_cloud', 'test_text_fields', 'test_ai_engines', 'test_channel_folders']   # quick ones first (the CLAUDE.md list)
+         'test_qc_run', 'test_narrate_render', 'regression', 'test_queue_gui', 'test_queue_extras', 'test_assistant', 'test_youtube', 'test_scene_check', 'test_loudness', 'test_cleanup_browser', 'test_project', 'test_parallel_capture', 'test_color_determinism', 'test_video_song', 'test_ai_tasks', 'test_i18n', 'test_sidebar', 'test_ai_clients', 'test_cloud', 'test_text_fields', 'test_ai_engines', 'test_channel_folders', 'test_long_audio']   # quick ones first (the CLAUDE.md list)
 VER_RE = re.compile(r'^VERSION = "([^"]+)"', re.M)
 
 
@@ -91,7 +91,9 @@ def main():
         try: live = updater.latest_release()
         except Exception as e: stop(f'cannot reach GitHub: {e}')
         if live and live['version'] == cur: stop(f'v{cur} is already released; enter a newer version')
-        resume = True
+        # 3.41: VERSION raised by hand (or by a Claude session) with the work not committed yet -> a normal release of
+        # that number (tests + commit + build); only a clean tree is a stopped run to finish
+        resume = not changed_files()
     else:
         err = valid_new(new, cur)
         if err: stop(err)
@@ -103,9 +105,8 @@ def main():
     print(f'\nPlan for v{new}:')
     if resume:
         print(f'  1-3. (resume: v{cur} is committed but not released yet; skipping version, tests and commit)')
-        if files: stop('there are uncommitted changes; for new changes enter a newer version')
     else:
-        print(f'  1. VERSION {cur} -> {new} in render_core.py')
+        print(f'  1. VERSION {cur} -> {new} in render_core.py' if new != cur else f'  1. VERSION is already {cur} (not committed yet): kept')
         print(f'  2. tests: {"SKIPPED" if a.skip_tests else ", ".join(TESTS)}  (about 10-15 min)')
         print(f'  3. commit on master: render_core.py' + (', ' + ', '.join(files) if files else '') + ' (scenes/ is never committed)')
     print( '  4. build_exe.bat -> dist\\Seekframe.exe     5. build_installer.bat -> dist\\Seekframe-%s-Setup.exe' % new)
