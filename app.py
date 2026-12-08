@@ -587,6 +587,7 @@ class App(Root):
         self.ai = None; self.ai_kw = {}; self.ai_dir_choice = cfg.get('assistant_dir', ''); self.ai_open = bool(cfg.get('assistant_open', False))
         self.ai_pending = None; self.ai_t0 = None; self.ai_last = None
         self.side_open = bool(cfg.get('sidebar', True))   # 3.28: the sidebar, shown or hidden by the menu button
+        self._side_auto = False; self._side_forced = False   # 3.42: auto-hide sidebar when the window is too narrow
         self.protocol('WM_DELETE_WINDOW', self.on_close)
         self.apply_theme()
         self.build()
@@ -594,11 +595,16 @@ class App(Root):
         self.check()
         self._clients_id = self.after(1500, self._poll_clients)   # 3.32: AI connections, then every 45 s
         self.update_idletasks()   # size the window to its content (fonts scale with the display DPI), the tallest page counts
+        self._measure_reflow()
+        self._side_need = self._side_w + self.body.winfo_reqwidth()   # 3.42: room needed to show sidebar + page together
         rw, rh = self.winfo_reqwidth(), self.winfo_reqheight()
         # (the pages share one grid cell, so the window already asks for the tallest one)
-        w, h = max(rw, int(self.winfo_fpixels('8i'))), rh + int(self.winfo_fpixels('0.3i'))
-        h = min(h, self.winfo_screenheight() - int(self.winfo_fpixels('0.9i')))   # 3.33: never taller than the screen (taskbar)
-        self.minsize(rw, min(rh, h)); self.geometry(f'{w}x{h}')
+        w = min(max(rw, int(self.winfo_fpixels('8i'))), self.winfo_screenwidth() - int(self.winfo_fpixels('0.4i')))
+        h = min(rh + int(self.winfo_fpixels('0.3i')), self.winfo_screenheight() - int(self.winfo_fpixels('0.9i')))   # 3.33: never taller than the screen (taskbar)
+        self.minsize(int(self.winfo_fpixels('4.5i')), int(self.winfo_fpixels('4i')))   # 3.42: small enough for Windows Snap (half / quarter screen)
+        self.geometry(f'{w}x{h}')
+        self.bind('<Configure>', self._on_win_resize)
+        self._sync_sidebar(w)
         self._poll_id = self.after(150, self.poll)
         self.update_rel = None; self.update_busy = False; self.update_checking = False
         self.update_seen = cfg.get('update_seen')   # 3.31: the version the Windows notification was shown for
@@ -679,16 +685,130 @@ class App(Root):
         self.update_busy = False; self.update_btn.config(state='normal'); self.update_now.config(state='normal'); self.go.config(state='normal')
         self.status.config(text=tr('Update failed')); messagebox.showerror(tr('Update'), tr('{0}\n\nYou can also download the setup from:\n{1}', msg, self.update_rel.get('page') or updater.REPO))
 
-    # ------------------------------------------------------------------ layout (3.28: sidebar + pages)
+    # ------------------------------------------------------------------ layout (3.28: sidebar + pages; 3.43: colored tiles, summary bar, sectioned Settings)
     # Icons from Windows' own icon font (Segoe Fluent Icons on Windows 11, Segoe MDL2 Assets on 10); text only without them.
-    NAV_ICONS = {'menu': '', 'queue': '', 'new': '', 'ai': '', 'youtube': '', 'project': '',
-                 'cloud': '', 'assistant': '', 'settings': '', 'about': ''}
+    NAV_ICONS = {'menu': '\ue700', 'queue': '\ue8fd', 'new': '\ue714', 'ai': '\ue99a', 'youtube': '\ue898', 'project': '\ue8b7',
+                 'cloud': '\ue753', 'assistant': '\ue8bd', 'settings': '\ue713', 'about': '\ue946'}
+    NAV_COLORS = {
+        'dark':  dict(queue='#2563eb', new='#7c3aed', ai='#db2777', youtube='#dc2626', cloud='#0d9488', assistant='#d97706',
+                      project='#64748b', settings='#64748b', about='#64748b'),
+        'light': dict(queue='#1d4ed8', new='#6d28d9', ai='#be185d', youtube='#b91c1c', cloud='#0f766e', assistant='#b45309',
+                      project='#475569', settings='#475569', about='#475569'),
+    }
+    BTN_ICONS = {'render': '\ue768', 'stop': '\ue71a', 'add': '\ue710', 'folder': '\ue838', 'open_out': '\ue8b7',
+                 'check': '\ue890', 'narr': '\ue720', 'youtube': '\ue898', 'more': '\ue712'}
+    STATUS_COLORS = {
+        'dark':  dict(st_done='#4ade80', st_run='#60a5fa', st_err='#f87171', st_warn='#fbbf24', st_queued='#9ca3af'),
+        'light': dict(st_done='#15803d', st_run='#1d4ed8', st_err='#b91c1c', st_warn='#b45309', st_queued='#4b5563'),
+    }
     SIDE_COLORS = {'dark': dict(bg='#191b1f', hover='#262a31', sel='#2f3640', fg='#c8ccd4', fg_sel='#ffffff', muted='#7d8491', line='#2a2e35'),
                    'light': dict(bg='#e4e4e2', hover='#d8d8d5', sel='#cdd5e3', fg='#2b2b2b', fg_sel='#101010', muted='#6b6b6b', line='#d0d0cc')}
+
+    def _icon_font_path(self):
+        if hasattr(self, '_icon_ttf'): return self._icon_ttf
+        fonts = os.path.join(os.environ.get('WINDIR', r'C:\Windows'), 'Fonts')
+        self._icon_ttf = next((os.path.join(fonts, n) for n in ('SegoeIcons.ttf', 'segmdl2.ttf') if os.path.isfile(os.path.join(fonts, n))), None)
+        return self._icon_ttf
+
+    def _tile_icon(self, glyph, bg, size_pt=24, fg='#ffffff'):
+        """Rounded colored square PNG tile with a white icon-font glyph (Pillow, DPI-scaled, cached)."""
+        k = self.winfo_fpixels('1i') / 96
+        px = max(16, round(size_pt * k))
+        key = ('tile', glyph, bg, px, fg)
+        cache = getattr(self, '_icon_cache', None)
+        if cache is None: cache = self._icon_cache = {}
+        if key in cache: return cache[key]
+        ttf = self._icon_font_path()
+        if not ttf or not glyph: return None
+        try:
+            import base64, io
+            from PIL import Image, ImageDraw, ImageFont
+            S = px * 2
+            im = Image.new('RGBA', (S, S), (0, 0, 0, 0))
+            dr = ImageDraw.Draw(im)
+            dr.rounded_rectangle((0, 0, S - 1, S - 1), radius=max(4, round(S * 0.25)), fill=bg)
+            fnt = ImageFont.truetype(ttf, max(10, round(S * 0.52)))
+            x0, y0, x1, y1 = dr.textbbox((0, 0), glyph, font=fnt)
+            dr.text(((S - (x1 - x0)) / 2 - x0, (S - (y1 - y0)) / 2 - y0), glyph, font=fnt, fill=fg)
+            im = im.resize((px, px), Image.LANCZOS)
+            buf = io.BytesIO(); im.save(buf, 'PNG')
+            img = tk.PhotoImage(master=self, data=base64.b64encode(buf.getvalue()).decode('ascii'), format='png')
+            cache[key] = img
+            return img
+        except Exception:
+            log.exception('tile icon'); return None
+
+    def _glyph_icon(self, glyph, fg, size_pt=14):
+        """Crisp single-color icon-font glyph PNG for buttons (Pillow, DPI-scaled, cached)."""
+        k = self.winfo_fpixels('1i') / 96
+        px = max(12, round(size_pt * k))
+        key = ('glyph', glyph, fg, px)
+        cache = getattr(self, '_icon_cache', None)
+        if cache is None: cache = self._icon_cache = {}
+        if key in cache: return cache[key]
+        ttf = self._icon_font_path()
+        if not ttf or not glyph: return None
+        try:
+            import base64, io
+            from PIL import Image, ImageDraw, ImageFont
+            S = px * 2; pad = max(4, round(S * 0.28))
+            im = Image.new('RGBA', (S + pad, S), (0, 0, 0, 0))
+            dr = ImageDraw.Draw(im)
+            fnt = ImageFont.truetype(ttf, max(10, round(S * 0.78)))
+            x0, y0, x1, y1 = dr.textbbox((0, 0), glyph, font=fnt)
+            dr.text(((S - (x1 - x0)) / 2 - x0, (S - (y1 - y0)) / 2 - y0), glyph, font=fnt, fill=fg)
+            im = im.resize((px + pad // 2, px), Image.LANCZOS)
+            buf = io.BytesIO(); im.save(buf, 'PNG')
+            img = tk.PhotoImage(master=self, data=base64.b64encode(buf.getvalue()).decode('ascii'), format='png')
+            cache[key] = img
+            return img
+        except Exception:
+            log.exception('glyph icon'); return None
+
+    def _tip(self, widget, text):
+        """Lightweight hover tooltip (400 ms delay, dark/light aware)."""
+        tip = [None, None]
+        def show():
+            tip[1] = None
+            if tip[0] or not widget.winfo_exists(): return
+            dark = self.theme == 'dark'
+            tw = tk.Toplevel(self); tw.wm_overrideredirect(True)
+            try: tw.wm_attributes('-topmost', True)
+            except Exception: pass
+            x = widget.winfo_rootx() + 8; y = widget.winfo_rooty() + widget.winfo_height() + 6
+            tw.wm_geometry(f'+{x}+{y}')
+            tk.Label(tw, text=text, padx=8, pady=4, font='SunValleyCaptionFont',
+                     background='#2b2f36' if dark else '#f4f4f2', foreground='#e6edf3' if dark else '#1b1b1b',
+                     relief='solid', borderwidth=1).pack()
+            tip[0] = tw
+        def enter(_e):
+            if tip[1]: widget.after_cancel(tip[1])
+            tip[1] = widget.after(400, show)
+        def leave(_e):
+            if tip[1]: widget.after_cancel(tip[1]); tip[1] = None
+            if tip[0]:
+                try: tip[0].destroy()
+                except Exception: pass
+                tip[0] = None
+        widget.bind('<Enter>', enter, add='+'); widget.bind('<Leave>', leave, add='+'); widget.bind('<Button-1>', leave, add='+')
+
+    def _bind_shortcuts(self):
+        """3.43 keyboard shortcuts: Ctrl+O add scenes, Ctrl+R render, Ctrl+, settings (Delete is on the table)."""
+        def on_ctrl(e):
+            cls = e.widget.winfo_class() if e.widget else ''
+            if cls in ('Text', 'Entry', 'TEntry', 'TCombobox'): return
+            ks = (e.keysym or '').lower(); kc = getattr(e, 'keycode', 0)
+            if ks == 'o' or kc == 79: self.add(); return 'break'
+            if ks == 'r' or kc == 82:
+                if str(self.go.cget('state')) != 'disabled': self.start()
+                return 'break'
+            if ks == 'comma' or kc == 188: self.show_page('settings'); return 'break'
+        self.bind_all('<Control-KeyPress>', on_ctrl, add='+')
 
     def build(self):
         P = 14
         edit_bindings(self, tr)   # 3.35: Ctrl+C/V/X/A/Z on any keyboard layout + right-click Cut/Copy/Paste/Select all, every window
+        self._bind_shortcuts()
         k = self.winfo_fpixels('1i') / 96
         try:
             import tkinter.font as tkf
@@ -697,21 +817,29 @@ class App(Root):
         except Exception:
             self.icon_font = None
         # ---- sidebar (can be hidden: the menu button, setting 'sidebar')
-        self.side = tk.Frame(self, width=round(200 * k)); self.side.pack_propagate(False)
+        self._side_w = round(210 * k)
+        self.side = tk.Frame(self, width=self._side_w); self.side.pack_propagate(False)
         self.body = ttk.Frame(self)
         self.side.pack(side='left', fill='y'); self.body.pack(side='left', fill='both', expand=True)
-        self.nav = {}
-        brand = tk.Frame(self.side); brand.pack(fill='x', padx=12, pady=(16, 14))
+        self.nav = {}; self._side_headings = []
+        brand = tk.Frame(self.side); brand.pack(fill='x', padx=12, pady=(16, 10))
         self.side_title = tk.Label(brand, text='Seekframe', font='SunValleySubtitleFont', anchor='w'); self.side_title.pack(fill='x')
         self.side_ver = tk.Label(brand, text=f'v{rc.VERSION}', anchor='w'); self.side_ver.pack(fill='x')
+        self._nav_heading(tr('Create'))
         for key, text, cmd in (('queue', 'Queue', lambda: self.show_page('queue')), ('new', 'New video', self.open_new_video),
-                               ('ai', 'AI tools', self.open_ai), ('youtube', 'YouTube...', self.open_youtube_dialog), ('cloud', 'Cloud...', self.open_cloud),
-                               ('project', 'Project', self.project_menu), ('assistant', 'Assistant', self.toggle_assistant)):
+                               ('ai', 'AI tools', self.open_ai)):
             self._nav_item(key, tr(text), cmd)
+        self._nav_heading(tr('Publish'))
+        for key, text, cmd in (('youtube', 'YouTube...', self.open_youtube_dialog), ('cloud', 'Cloud...', self.open_cloud)):
+            self._nav_item(key, tr(text), cmd)
+        self._nav_heading(tr('Help'))
+        self._nav_item('assistant', tr('Assistant'), self.toggle_assistant)
         self._studio_mark(k)   # 3.31: Shadow Studio at the very bottom
         for key, text in (('about', 'About'), ('settings', 'Settings')):
             self._nav_item(key, tr(text), lambda k_=key: self.show_page(k_), side='bottom')
-        self.ai_btn = self.nav['assistant']; self.proj_btn = self.nav['project']; self.new_btn = self.nav['new']; self.cloud_btn = self.nav['cloud']   # 3.33: in the sidebar (the queue row stays narrow)
+        self._tip(self.nav['settings'], tr('Settings (Ctrl+,)'))
+        self.ai_btn = self.nav['assistant']; self.new_btn = self.nav['new']; self.cloud_btn = self.nav['cloud']
+        self.proj_btn = ttk.Button(self, text=tr('Project'), command=self.project_menu)   # 3.43: kept for tests; Projects live in More
 
         # ---- header of the page area: menu button, page title, theme
         hdr = ttk.Frame(self.body); hdr.pack(fill='x', padx=P, pady=(P, 6))
@@ -738,82 +866,121 @@ class App(Root):
         for f in self.pages.values(): f.grid(row=0, column=0, sticky='nsew')
 
         # ==== Queue page: scenes, progress, actions
+        # Pack bottom controls before the expanding Scenes card so short windows (quarter-screen Snap) shrink the table, not Render/Options.
         qp = self.pages['queue']
-        card = ttk.LabelFrame(qp, text=tr('Scenes'), padding=10); card.pack(fill='both', expand=True, padx=P, pady=(4, 10))
-        dz = ttk.Frame(card, style='Card.TFrame', padding=14, cursor='hand2'); dz.pack(fill='x')
-        self.drop = ttk.Label(dz, anchor='center', cursor='hand2', font='SunValleyBodyLargeFont',
+        self._icon_btns = []
+        act = ttk.Frame(qp); act.pack(side='bottom', fill='x', padx=P, pady=P)
+        act_btns = ttk.Frame(act); act_btns.pack(fill='x')
+        self.go = ttk.Button(act_btns, text=tr('Render'), style='Accent.TButton', compound='left', command=self.start)
+        self.stop_menu_btn = ttk.Button(act_btns, text=tr('Stop') + ' ▾', compound='left', command=self.open_stop_menu, state='disabled')
+        self.open_out_btn = ttk.Button(act_btns, text=tr('Open folder'), compound='left', command=self.open_out)
+        self.yt_btn = ttk.Button(act_btns, text=tr('YouTube...'), compound='left', command=self.open_youtube_dialog)
+        # 3.43: hidden compatibility buttons kept for tests (stop / stop_cur)
+        self.stop_cur = ttk.Button(act, text=tr('Cancel current'), command=self.do_cancel_current, state='disabled')
+        self.stop = ttk.Button(act, text=tr('Stop queue'), command=self.do_cancel, state='disabled')
+        self._act_frame = act_btns; self._act_cols = None
+        self._act_list = [self.go, self.stop_menu_btn, self.open_out_btn, self.yt_btn]
+        self._reflow_grid(act_btns, self._act_list, 4); self._act_cols = 4
+        self._tip(self.go, tr('Start rendering (Ctrl+R)'))
+        self._icon_btns += [(self.go, 'render', True), (self.stop_menu_btn, 'stop', False),
+                            (self.open_out_btn, 'open_out', False), (self.yt_btn, 'youtube', False)]
+        sl = ttk.Frame(qp); sl.pack(side='bottom', fill='x', padx=P, pady=(4, 0))
+        self.eta_lbl = ttk.Label(sl, text='', foreground='#888'); self.eta_lbl.pack(side='right')   # whole queue: about 12 min · done ~15:40
+        self.status = ttk.Label(sl, text=tr('Ready'), foreground='#888'); self.status.pack(side='left')
+        pr = ttk.Frame(qp); pr.pack(side='bottom', fill='x', padx=P, pady=(10, 0))
+        self.bar = ttk.Progressbar(pr, maximum=100); self.bar.pack(side='left', fill='x', expand=True)
+        self.pct = ttk.Label(pr, text='0%', width=16, anchor='e'); self.pct.pack(side='right', padx=(10, 0))
+        # 3.43: Options collapsed to a one-line summary bar + Change button; expanding shows the full Options LabelFrame
+        self._opt_open = False
+        self._opt_bar = ttk.Frame(qp, style='Card.TFrame', padding=(12, 7))
+        self._opt_bar.pack(side='bottom', fill='x', padx=P)
+        self.opt_toggle_btn = ttk.Button(self._opt_bar, text=tr('Change'), command=self.toggle_options)
+        self.opt_toggle_btn.pack(side='right', padx=(10, 0))
+        self.opt_summary = ttk.Label(self._opt_bar, text='', anchor='w')
+        self.opt_summary.pack(side='left', fill='x', expand=True)
+        op = ttk.LabelFrame(qp, text=tr('Options'), padding=(10, 6))   # packed on demand by toggle_options()
+        self._opt_frame = op; self._opt_pairs = []; self._opt_cols = None
+        rows = (('Quality', self.preset, list(rc.PRESETS)), ('Format', self.fmt, FORMAT_CHOICES), ('Sound', self.snd, SOUNDS),
+                ('Capture', self.capture, list(CAPTURES)), ('Blender', self.bl_engine, BLENDER_ENGINES))
+        for lbl, var, vals in rows:
+            self._opt_pairs.append((ttk.Label(op, text=tr(lbl)), i18n.Combo(op, var, vals, width=24)))   # shows translations, keeps keys
+        self._opt_snd_lbl = ttk.Label(op, textvariable=self.snd_file, foreground='#888')
+        self._layout_options(2)
+        self.snd.trace_add('write', self.on_sound)
+        self.fmt.trace_add('write', lambda *_: self.refresh_audio())   # the Format column follows the Format setting
+        for v_ in (self.preset, self.fmt, self.snd, self.snd_file, self.folder_choice, self.capture, self.bl_engine):
+            v_.trace_add('write', lambda *_: self._update_opt_summary())
+        card = ttk.LabelFrame(qp, text=tr('Scenes'), padding=10); card.pack(side='top', fill='both', expand=True, padx=P, pady=(4, 10))
+        dz = ttk.Frame(card, style='Card.TFrame', padding=10, cursor='hand2'); dz.pack(side='top', fill='x')
+        self.drop = ttk.Label(dz, anchor='center', justify='center', cursor='hand2', font='SunValleyBodyLargeFont',
                               text=(tr('⤓   Drop .html or .blend scenes here, or click to browse') if HAS_DND else tr('Click to add .html or .blend scenes')))
         self.drop.pack(fill='x')
         for w in (dz, self.drop): w.bind('<Button-1>', lambda e: self.add())
         self.dz = dz
-        tf = ttk.Frame(card); tf.pack(fill='both', expand=True, pady=(8, 8))
+        bt = ttk.Frame(card); bt.pack(side='bottom', fill='x')
+        self._bt_frame = bt; self._bt_cols = None
+        self.add_btn = ttk.Button(bt, text=tr('Add...'), compound='left', command=self.add)
+        self.add_folder_btn = ttk.Button(bt, text=tr('Add folder...'), compound='left', command=self.add_folder)
+        self.check_btn = ttk.Button(bt, text=tr('Check frames'), compound='left', command=self.check_frames)
+        self.narr_btn = ttk.Button(bt, text=tr('Narration...'), compound='left', command=self.open_narration_dialog, state='disabled')
+        self.more_btn = ttk.Button(bt, text=tr('More') + ' ▾', compound='left', command=self.open_more_menu)
+        self._bt_list = [self.add_btn, self.add_folder_btn, self.check_btn, self.narr_btn, self.more_btn]
+        self._reflow_grid(bt, self._bt_list, 5); self._bt_cols = 5
+        self._tip(self.add_btn, tr('Add scenes (Ctrl+O)'))
+        self._icon_btns += [(self.add_btn, 'add', False), (self.add_folder_btn, 'folder', False),
+                            (self.check_btn, 'check', False), (self.narr_btn, 'narr', False), (self.more_btn, 'more', False)]
+        tf = ttk.Frame(card); tf.pack(side='top', fill='both', expand=True, pady=(8, 8))
         # values: name, status, dur, audio, fmt, time (new columns go last so older code/tests keep their indices)
         # time: the estimate before the render (~3 min), the time left while it renders, how long it took when finished
         self.tree = ttk.Treeview(tf, columns=('name', 'status', 'dur', 'audio', 'fmt', 'time', 'folder'),
                                  displaycolumns=('name', 'status', 'dur', 'time', 'fmt', 'folder', 'audio'),
                                  show='headings', height=8, selectmode='extended')
-        for c, t, w, st in (('name', 'Name', 300, True), ('status', 'Status', 200, True), ('dur', 'Duration', 80, False),
-                            ('audio', 'Audio', 170, True), ('fmt', 'Format', 70, False), ('time', 'Time', 90, False),
-                            ('folder', 'Folder', 110, False)):
-            self.tree.heading(c, text=tr(t), anchor='w'); self.tree.column(c, width=round(w * k), minwidth=round(60 * k), stretch=st, anchor='w')
+        self._tree_cols = (('name', 'Name', 210, 80), ('status', 'Status', 135, 60), ('dur', 'Duration', 62, 36),
+                           ('audio', 'Audio', 115, 55), ('fmt', 'Format', 58, 36), ('time', 'Time', 66, 38),
+                           ('folder', 'Folder', 80, 44))
+        for c, t, w, mw in self._tree_cols:
+            self.tree.heading(c, text=tr(t), anchor='w')
+            self.tree.column(c, width=round(w * k), minwidth=round(mw * k), stretch=True, anchor='w')
+        self._tree_w = 0
+        self.tree.bind('<Configure>', self._fit_tree)
         sb = ttk.Scrollbar(tf, orient='vertical', command=self.tree.yview); self.tree.configure(yscrollcommand=sb.set)
         self.tree.pack(side='left', fill='both', expand=True); sb.pack(side='right', fill='y')
         self.tree.bind('<Double-1>', lambda e: self.preview()); self.tree.bind('<Delete>', lambda e: self.remove())
+        self.tree.bind('<Button-3>', self._on_tree_right_click)
         self.tree.bind('<<TreeviewSelect>>', lambda e: self._update_narr_btn())
         if HAS_DND:
             for w in (self.dz, self.drop, self.tree):
                 w.drop_target_register(DND_FILES); w.dnd_bind('<<Drop>>', self.on_drop)
-        bt = ttk.Frame(card); bt.pack(fill='x')
-        btns = {}
-        for i, (t, c) in enumerate((('Add...', self.add), ('Add folder...', self.add_folder), ('Remove', self.remove), ('Clear', self.clear),
-                                    ('Preview', self.preview), ('Check frames', self.check_frames), ('Narration...', self.open_narration_dialog),
-                                    ('AI...', self.open_ai))):
-            b = btns[t] = ttk.Button(bt, text=tr(t), command=c); b.grid(row=0, column=i, sticky='we', padx=(0 if i == 0 else 6, 0))
-            bt.columnconfigure(i, weight=1, uniform='b')
-        self.check_btn = btns['Check frames']
-        self.narr_btn = btns['Narration...']; self.narr_btn.config(state='disabled')   # enabled when one row is selected that can take narration
-        # the render options, right on the Queue page (3.30: one click away, not inside Settings)
-        op = ttk.LabelFrame(qp, text=tr('Options'), padding=(10, 6)); op.pack(fill='x', padx=P)
-        rows = (('Quality', self.preset, list(rc.PRESETS)), ('Format', self.fmt, FORMAT_CHOICES), ('Sound', self.snd, SOUNDS),
-                ('Capture', self.capture, list(CAPTURES)), ('Blender', self.bl_engine, BLENDER_ENGINES))
-        for i, (lbl, var, vals) in enumerate(rows):
-            r, c = i % 3, (i // 3) * 2
-            ttk.Label(op, text=tr(lbl)).grid(row=r, column=c, sticky='w', pady=2, padx=(0 if c == 0 else 18, 0))
-            i18n.Combo(op, var, vals, width=30).grid(row=r, column=c + 1, sticky='w', padx=8, pady=2)   # shows translations, keeps keys
-        ttk.Label(op, textvariable=self.snd_file, foreground='#888').grid(row=2, column=2, columnspan=2, sticky='w', padx=(18, 0))
-        self.snd.trace_add('write', self.on_sound)
-        self.fmt.trace_add('write', lambda *_: self.refresh_audio())   # the Format column follows the Format setting
-        pr = ttk.Frame(qp); pr.pack(fill='x', padx=P, pady=(10, 0))
-        self.bar = ttk.Progressbar(pr, maximum=100); self.bar.pack(side='left', fill='x', expand=True)
-        self.pct = ttk.Label(pr, text='0%', width=16, anchor='e'); self.pct.pack(side='right', padx=(10, 0))
-        sl = ttk.Frame(qp); sl.pack(fill='x', padx=P, pady=(4, 0))
-        self.eta_lbl = ttk.Label(sl, text='', foreground='#888'); self.eta_lbl.pack(side='right')   # whole queue: about 12 min · done ~15:40
-        self.status = ttk.Label(sl, text=tr('Ready'), foreground='#888'); self.status.pack(side='left')
-        act = ttk.Frame(qp); act.pack(fill='x', padx=P, pady=P)
-        self.go = ttk.Button(act, text=tr('Render'), style='Accent.TButton', command=self.start)
-        self.stop_cur = ttk.Button(act, text=tr('Cancel current'), command=self.do_cancel_current, state='disabled')
-        self.stop = ttk.Button(act, text=tr('Stop queue'), command=self.do_cancel, state='disabled')
-        self.yt_btn = ttk.Button(act, text=tr('YouTube...'), command=self.open_youtube_dialog)
-        for i, w in enumerate((self.go, self.stop_cur, self.stop, ttk.Button(act, text=tr('Open folder'), command=self.open_out), ttk.Button(act, text=tr('Open log'), command=self.open_log), self.yt_btn)):
-            w.grid(row=0, column=i, sticky='we', padx=(0 if i == 0 else 6, 0)); act.columnconfigure(i, weight=1, uniform='a')
-        chk = ttk.Frame(act); chk.grid(row=1, column=0, columnspan=6, sticky='w', pady=(8, 0))
-        for t, v in (('Open folder when done', self.open_when_done), ('Skip scenes already rendered (up to date)', self.skip_done),
-                     ('Notify me when the queue ends', self.notify)):
-            ttk.Checkbutton(chk, text=tr(t), variable=v).pack(side='left', padx=(0, 18))
+        qp.bind('<Configure>', self._on_queue_resize)
 
-        # ==== Settings page: where videos go (PC, NAS, cloud), setup, Claude (MCP), AI account, language
-        sp = self._scroll_page(self.pages['settings'])   # 3.33: Settings scrolls (it is taller than a laptop screen)
-        op = ttk.LabelFrame(sp, text=tr('Save videos to'), padding=10); op.pack(fill='x', padx=P, pady=(4, 10))
+        # ==== Settings page (3.43): left section list (Save to, Cloud, AI connections, Setup, Language, General) + one active section
+        set_outer = self.pages['settings']
+        self._set_nav_w = round(160 * k)
+        self.set_nav_frame = tk.Frame(set_outer, width=self._set_nav_w); self.set_nav_frame.pack_propagate(False)
+        self.set_nav_frame.pack(side='left', fill='y', padx=(P, 0), pady=(4, P))
+        set_body = ttk.Frame(set_outer); set_body.pack(side='left', fill='both', expand=True)
+        sp = self._scroll_page(set_body)
+        self._settings_wrap = []
+        self.set_sections = {}; self.set_nav = {}; self.set_section = None
+        for skey, slbl in (('save', 'Save to'), ('cloud', 'Cloud'), ('ai', 'AI connections'),
+                           ('setup', 'Setup'), ('language', 'Language'), ('general', 'General')):
+            sec = ttk.Frame(sp); self.set_sections[skey] = sec
+            self._set_nav_item(skey, tr(slbl))
+
+        # -- Save to
+        op = ttk.LabelFrame(self.set_sections['save'], text=tr('Save videos to'), padding=10); op.pack(fill='x', padx=P, pady=(4, 10))
         ttk.Label(op, text=tr('Save to')).grid(row=0, column=0, sticky='w', pady=3)
         ttk.Entry(op, textvariable=self.out_dir).grid(row=0, column=1, columnspan=2, sticky='we', padx=10, pady=3)
         ttk.Button(op, text=tr('Browse...'), command=self.pick_out).grid(row=0, column=3, sticky='e')
         ttk.Label(op, text=tr('Folder')).grid(row=1, column=0, sticky='w', pady=3)
-        self.folder_box = i18n.Combo(op, self.folder_choice, self.folder_values(), width=32)
+        self.folder_box = i18n.Combo(op, self.folder_choice, self.folder_values(), width=24)
         self.folder_choice.trace_add('write', lambda *a: self.after_idle(self.refresh_audio) if hasattr(self, 'tree') else None)   # 3.39: Folder column
-        self.folder_box.grid(row=1, column=1, sticky='w', padx=10, pady=3)
-        ttk.Label(op, text=tr('Auto: songs -> Music, the rest -> Video (Short + video share one folder)'), foreground='#888').grid(row=1, column=2, sticky='w')
+        self.folder_box.grid(row=1, column=1, columnspan=2, sticky='we', padx=10, pady=3)
         ttk.Button(op, text=tr('New folder...'), command=self.add_main_folder).grid(row=1, column=3, sticky='e')
-        cl = ttk.Frame(op); cl.grid(row=2, column=1, columnspan=3, sticky='w', padx=10, pady=(6, 0))
+        fh = ttk.Label(op, text=tr('Auto: songs -> Music, the rest -> Video (Short + video share one folder)'), foreground='#888',
+                       wraplength=round(520 * k), justify='left')
+        fh.grid(row=2, column=1, columnspan=3, sticky='w', padx=10, pady=(2, 0)); self._settings_wrap.append((fh, round(120 * k)))
+        cl = ttk.Frame(op); cl.grid(row=3, column=1, columnspan=3, sticky='w', padx=10, pady=(6, 0))
         self.cloud_btns = []   # 3.31: every place, found or not (one not found asks for its folder)
         places = storage_places() + [('Network drive (NAS)...', 'nas')]   # 3.34: no cloud-app buttons (the owner uploads himself)
         for i, (label, path) in enumerate(places):
@@ -822,21 +989,23 @@ class App(Root):
         self.storage_btn = ttk.Button(cl, text=tr('Check access'), style='Accent.TButton', command=self.check_storage)
         self.storage_btn.grid(row=len(places) // 4, column=len(places) % 4, sticky='we', padx=(0, 6), pady=(0, 6))
         self.storage_lbl = ttk.Label(op, text=tr('A NAS works too: type its address, for example \\\\NAS\\Videos, or a mapped drive like Z:\\Videos.'),
-                                     foreground='#888', wraplength=round(700 * k), justify='left')
-        self.storage_lbl.grid(row=3, column=1, columnspan=3, sticky='w', padx=10, pady=(6, 0))
-        op.columnconfigure(2, weight=1)
-        # 3.33 cloud accounts: sign in in the browser (rclone), no cloud app needed; upload finished videos there
-        ca = ttk.LabelFrame(sp, text=tr('Cloud accounts'), padding=10); ca.pack(fill='x', padx=P, pady=(0, 10))
-        self.cloud_note = ttk.Label(ca, text='', foreground='#888', wraplength=round(700 * k), justify='left'); self.cloud_note.pack(anchor='w')
+                                     foreground='#888', wraplength=round(520 * k), justify='left')
+        self.storage_lbl.grid(row=4, column=1, columnspan=3, sticky='w', padx=10, pady=(6, 0)); self._settings_wrap.append((self.storage_lbl, round(120 * k)))
+        op.columnconfigure(1, weight=1); op.columnconfigure(2, weight=1)
+
+        # -- Cloud
+        ca = ttk.LabelFrame(self.set_sections['cloud'], text=tr('Cloud accounts'), padding=10); ca.pack(fill='x', padx=P, pady=(4, 10))
+        self.cloud_note = ttk.Label(ca, text='', foreground='#888', wraplength=round(520 * k), justify='left'); self.cloud_note.pack(anchor='w')
+        self._settings_wrap.append((self.cloud_note, round(60 * k)))
         self.rclone_btn = ttk.Button(ca, text=tr('Get rclone (free, about 30 MB)'), command=self.get_rclone)
         cg = ttk.Frame(ca); cg.pack(fill='x', pady=(6, 0))
-        self.cloud_rows = {}
-        for i, (key_, label, _t, _x) in enumerate(cloud.PROVIDERS):
-            ttk.Label(cg, text=label).grid(row=i // 2, column=(i % 2) * 3, sticky='w', pady=2)
-            st = ttk.Label(cg, text='', foreground='#888', width=26); st.grid(row=i // 2, column=(i % 2) * 3 + 1, sticky='w', padx=(8, 4))
+        self.cloud_rows = {}; self._cloud_grid = []; self._cloud_cols = None
+        for key_, label, _t, _x in cloud.PROVIDERS:
+            lb = ttk.Label(cg, text=label)
+            st = ttk.Label(cg, text='', foreground='#888', width=20)
             b = ttk.Button(cg, text=tr('Sign in'), width=10, command=lambda k_=key_: self.cloud_toggle(k_))
-            b.grid(row=i // 2, column=(i % 2) * 3 + 2, sticky='w', padx=(0, 24), pady=2)
-            self.cloud_rows[key_] = dict(st=st, btn=b)
+            self.cloud_rows[key_] = dict(st=st, btn=b); self._cloud_grid.append((lb, st, b))
+        self._layout_cloud_grid(2)
         ur = ttk.Frame(ca); ur.pack(fill='x', pady=(8, 0))
         ttk.Label(ur, text=tr('Also upload finished videos to')).pack(side='left')
         self.cloud_up_box = ttk.Combobox(ur, state='readonly', width=18); self.cloud_up_box.pack(side='left', padx=8)
@@ -844,24 +1013,30 @@ class App(Root):
         ttk.Label(ur, text=tr('(folder Seekframe in that account)'), foreground='#888').pack(side='left')
         self.cloud_accounts = {}
         self.after(800, self.refresh_cloud)
-        su = ttk.LabelFrame(sp, text=tr('Setup'), padding=10); su.pack(fill='x', padx=P, pady=(0, 10))
+
+        # -- Setup
+        su = ttk.LabelFrame(self.set_sections['setup'], text=tr('Setup'), padding=10); su.pack(fill='x', padx=P, pady=(4, 10))
         env = ttk.Frame(su); env.pack(fill='x')
+        self._env_dots = ttk.Frame(env); self._env_btns = ttk.Frame(env); self._env_stacked = None
         self.env_lbls = {}
         for key in ('Chrome', 'ffmpeg', 'playwright', 'Blender'):
-            dot = ttk.Label(env, text='●'); dot.pack(side='left'); txt = ttk.Label(env, text=key); txt.pack(side='left', padx=(3, 14))
+            dot = ttk.Label(self._env_dots, text='●'); dot.pack(side='left'); txt = ttk.Label(self._env_dots, text=key); txt.pack(side='left', padx=(3, 14))
             self.env_lbls[key] = (dot, txt)
-        ttk.Button(env, text=tr('Install missing'), command=self.install_missing).pack(side='right')
-        self.selftest_btn = ttk.Button(env, text=tr('Self-test'), command=self.run_selftest); self.selftest_btn.pack(side='right')
-        ttk.Button(env, text=tr('Re-check'), command=self.check).pack(side='right', padx=6)
-        # 3.32 AI connections: every AI app found on this PC with a tick box (connect Seekframe to it, MCP) and a light
-        # (green = connected, with "In use now" while it runs Seekframe); then which AI does Seekframe's own AI buttons
-        mc = ttk.LabelFrame(sp, text=tr('AI connections'), padding=10); mc.pack(fill='x', padx=P, pady=(0, 10))
+        ttk.Button(self._env_btns, text=tr('Install missing'), command=self.install_missing).pack(side='right')
+        self.selftest_btn = ttk.Button(self._env_btns, text=tr('Self-test'), command=self.run_selftest); self.selftest_btn.pack(side='right')
+        ttk.Button(self._env_btns, text=tr('Re-check'), command=self.check).pack(side='right', padx=6)
+        self._layout_setup(False)
+
+        # -- AI connections (3.43: not-installed apps hidden behind "Show more")
+        mc = ttk.LabelFrame(self.set_sections['ai'], text=tr('AI connections'), padding=10); mc.pack(fill='x', padx=P, pady=(4, 10))
         mrow = ttk.Frame(mc); mrow.pack(fill='x')
-        ttk.Label(mrow, text=tr('Tick an AI app to let it use Seekframe (render, check, upload).'), foreground='#888').pack(side='left')
+        ml = ttk.Label(mrow, text=tr('Tick an AI app to let it use Seekframe (render, check, upload).'), foreground='#888',
+                       wraplength=round(380 * k), justify='left'); ml.pack(side='left', fill='x', expand=True)
+        self._settings_wrap.append((ml, round(240 * k)))
         ttk.Button(mrow, text=tr('How to connect'), command=lambda: webbrowser.open(f'https://github.com/{updater.REPO}/blob/main/docs/MCP.md')).pack(side='right')
         ttk.Button(mrow, text=tr('Re-check'), command=lambda: (self.check_mcp(), self.refresh_account())).pack(side='right', padx=6)
         self.cli_box = ttk.Frame(mc); self.cli_box.pack(fill='x', pady=(6, 0))
-        self.cli_rows = {}
+        self.cli_rows = {}; self._cli_show_more = False; self._cli_missing_keys = set()
         for i, c in enumerate(ai_clients.CLIENTS):
             var = tk.BooleanVar(value=False)
             dot = ttk.Label(self.cli_box, text='●', foreground='#888')
@@ -871,7 +1046,10 @@ class App(Root):
             dot.grid(row=i, column=0, sticky='w'); cb.grid(row=i, column=1, sticky='w', padx=(4, 18), pady=1); st.grid(row=i, column=2, sticky='w')
             ib.grid(row=i, column=3, sticky='w', padx=(12, 0), pady=1); ib.grid_remove()
             self.cli_rows[c.key] = dict(var=var, dot=dot, cb=cb, st=st, inst=ib)
-        self.cli_missing = ttk.Label(mc, text='', foreground='#888', wraplength=round(700 * k), justify='left'); self.cli_missing.pack(anchor='w', pady=(4, 0))
+        self.cli_more_btn = ttk.Label(mc, text='', foreground='#58a6ff', cursor='hand2')
+        self.cli_more_btn.bind('<Button-1>', lambda e: self.toggle_cli_more())
+        self.cli_missing = ttk.Label(mc, text='', foreground='#888', wraplength=round(520 * k), justify='left'); self.cli_missing.pack(anchor='w', pady=(4, 0))
+        self._settings_wrap.append((self.cli_missing, round(60 * k)))
         er = self.engine_row = ttk.Frame(mc)   # 3.37: not shown - the AI is chosen in the New video / AI windows (AIPicker)
         self.cli_missing.pack_forget()   # shown only while another app uses Seekframe
         ttk.Label(er, text=tr("AI for Seekframe's own AI buttons:")).pack(side='left')
@@ -880,30 +1058,46 @@ class App(Root):
         for key_, name in ai_tasks.ENGINES.items():
             b = ttk.Radiobutton(er, text=name, value=key_, variable=self.engine, command=self.on_engine); b.pack(side='left', padx=(12, 0))
             self.engine_btns[key_] = b
-        self.engine_lbl = ttk.Label(mc, text='', foreground='#888', wraplength=round(700 * k), justify='left'); self.engine_lbl.pack(anchor='w', pady=(8, 0))
+        self.engine_lbl = ttk.Label(mc, text='', foreground='#888', wraplength=round(520 * k), justify='left'); self.engine_lbl.pack(anchor='w', pady=(8, 0))
+        self._settings_wrap.append((self.engine_lbl, round(60 * k)))
         # 3.34 how that AI signs in: the account / subscription, or an API key of that company (stored encrypted)
         ar = ttk.Frame(mc); ar.pack(fill='x', pady=(8, 0))
-        self.auth_title = ttk.Label(ar, text=''); self.auth_title.pack(side='left')
+        self._ar_frame = ar; self._ar_stacked = None
+        self.auth_title = ttk.Label(ar, text='')
         self.ai_auth = tk.StringVar(value='api_key' if self.cfg_ai.get('auth') == 'api_key' else 'subscription')
         self.auth_radios = [ttk.Radiobutton(ar, text=tr('Sign in with my account'), value='subscription', variable=self.ai_auth, command=self.on_ai_auth),
                             ttk.Radiobutton(ar, text=tr('API key (paid per use)'), value='api_key', variable=self.ai_auth, command=self.on_ai_auth)]
-        for w in self.auth_radios: w.pack(side='left', padx=(12, 0))
-        self.login_btn = ttk.Button(ar, text=tr('Sign in...'), command=self.ai_login); self.login_btn.pack(side='left', padx=(16, 0))
+        self.login_btn = ttk.Button(ar, text=tr('Sign in...'), command=self.ai_login)
+        self._layout_auth(False)
         self.acct_state = {}   # engine -> (signed in?, text) from ai_tasks.account_status (a thread)
         kr = ttk.Frame(mc); kr.pack(fill='x', pady=(6, 0))
         self.key_var = tk.StringVar()
-        self.key_entry = ttk.Entry(kr, textvariable=self.key_var, show='•', width=46); self.key_entry.pack(side='left')
+        self.key_entry = ttk.Entry(kr, textvariable=self.key_var, show='•', width=28); self.key_entry.pack(side='left', fill='x', expand=True)
         ttk.Button(kr, text=tr('Save key'), command=self.save_key).pack(side='left', padx=(6, 0))
         ttk.Button(kr, text=tr('Remove key'), command=self.remove_key).pack(side='left', padx=(6, 0))
-        self.key_lbl = ttk.Label(mc, text='', foreground='#888', wraplength=round(700 * k), justify='left'); self.key_lbl.pack(anchor='w', pady=(6, 0))
+        self.key_lbl = ttk.Label(mc, text='', foreground='#888', wraplength=round(520 * k), justify='left'); self.key_lbl.pack(anchor='w', pady=(6, 0))
+        self._settings_wrap.append((self.key_lbl, round(60 * k)))
         self._engine_text()
-        lg = ttk.LabelFrame(sp, text=tr('Language'), padding=10); lg.pack(fill='x', padx=P)
+
+        # -- Language
+        lg = ttk.LabelFrame(self.set_sections['language'], text=tr('Language'), padding=10); lg.pack(fill='x', padx=P, pady=(4, 10))
         # 3.20 language: 'Auto' = Windows' language when Seekframe has it; a change asks to restart
         self.lang_names = [tr('Auto (Windows)')] + list(i18n.LANGS.values())
         self.lang_var = tk.StringVar(value=self.lang_names[0] if self.lang_choice == 'auto' else i18n.LANGS.get(self.lang_choice, 'English'))
         self.lang_box = ttk.Combobox(lg, textvariable=self.lang_var, values=self.lang_names, state='readonly', width=24)
         self.lang_box.pack(side='left'); self.lang_box.bind('<<ComboboxSelected>>', lambda e: self.on_language())
+
+        # -- General (3.43: the 3 queue checkboxes + Open log)
+        gn = ttk.LabelFrame(self.set_sections['general'], text=tr('General'), padding=10); gn.pack(fill='x', padx=P, pady=(4, 10))
+        self._chk_list = []
+        for t, v in (('Open folder when done', self.open_when_done), ('Skip scenes already rendered (up to date)', self.skip_done),
+                     ('Notify me when the queue ends', self.notify)):
+            cb = ttk.Checkbutton(gn, text=tr(t), variable=v); cb.pack(anchor='w', pady=3); self._chk_list.append(cb)
+        self.open_log_btn = ttk.Button(gn, text=tr('Open log'), command=self.open_log)
+        self.open_log_btn.pack(anchor='w', pady=(10, 0))
         self._key_status()
+        self.show_settings_section('save')
+        set_outer.bind('<Configure>', self._on_settings_outer_resize)
 
         # ==== About page
         ap = self.pages['about']
@@ -926,9 +1120,9 @@ class App(Root):
         ttk.Label(hd2, text='Seekframe', font='SunValleyTitleLargeFont').pack(anchor='w')
         ttk.Label(hd2, text=tr('Version {0}', rc.VERSION), foreground='#888').pack(anchor='w')
         ttk.Label(hd2, text=tr('by Shadow Studio')).pack(anchor='w')
-        wl = round(620 * k)
-        ttk.Label(box, text=tr('A free, open-source app that turns code-made scenes (HTML and Blender) into finished videos for YouTube and Shorts, with a quality check on every video.'),
-                  wraplength=wl, justify='left').pack(anchor='w', pady=(18, 4))
+        wl = round(500 * k)
+        al1 = ttk.Label(box, text=tr('A free, open-source app that turns code-made scenes (HTML and Blender) into finished videos for YouTube and Shorts, with a quality check on every video.'),
+                        wraplength=wl, justify='left'); al1.pack(anchor='w', pady=(18, 4))
         ttk.Label(box, text=tr('Seekframe was called Shadow until version 3.24.'), foreground='#888').pack(anchor='w')
         lk = ttk.Frame(box); lk.pack(anchor='w', pady=(16, 0))
         base = f'https://github.com/{updater.REPO}'
@@ -938,24 +1132,36 @@ class App(Root):
             ttk.Button(lk, text=tr(t), command=lambda u=url: webbrowser.open(u)).grid(row=i // 3, column=i % 3, sticky='we', padx=(0, 8), pady=(0, 8))
         self.update_btn = ttk.Button(box, text=tr('Check for updates'), command=self.on_update_btn)   # 3.31: only here (not in the sidebar)
         self.update_btn.pack(anchor='w', pady=(8, 0))
-        ttk.Label(box, text=tr('MIT license. Made with Python, Playwright, ffmpeg and sv-ttk; the AI features use your own Claude Code.'),
-                  foreground='#888', wraplength=wl, justify='left').pack(anchor='w', pady=(18, 0))
+        al2 = ttk.Label(box, text=tr('MIT license. Made with Python, Playwright, ffmpeg and sv-ttk; the AI features use your own Claude Code.'),
+                        foreground='#888', wraplength=wl, justify='left'); al2.pack(anchor='w', pady=(18, 0))
+        self._about_wrap = (al1, al2)
+        box.bind('<Configure>', self._on_about_resize)
 
         self.skip_done.trace_add('write', lambda *_: self.update_eta())
         for var in (self.preset, self.capture):
             var.trace_add('write', lambda *_: self.update_eta())
         self.page = None; self.show_page('queue')
+        self._update_opt_summary()
         self.side_colors()
+        self._refresh_btn_icons()
+        self._tree_tag_colors()
         if not self.side_open: self.side.pack_forget()
         self.build_assistant()
 
+    def _nav_heading(self, text):
+        """Small muted group heading inside the sidebar (Create / Publish / Help)."""
+        lb = tk.Label(self.side, text=text.upper(), anchor='w', font=('Segoe UI Semibold', 8))
+        lb.pack(side='top', fill='x', padx=16, pady=(10, 2))
+        self._side_headings.append(lb)
+        return lb
+
     def _nav_item(self, key, text, cmd, side='top'):
-        """One row of the sidebar: an icon (Windows' icon font) and its label; the whole row is clickable."""
+        """One row of the sidebar: a colored rounded icon tile (Pillow PNG) and its label; the whole row is clickable."""
         row = tk.Frame(self.side, cursor='hand2'); row.pack(side=side, fill='x', padx=8, pady=1)
-        ic = tk.Label(row, text=self.NAV_ICONS.get(key, '') if self.icon_font else '', width=2,
-                      font=(self.icon_font, 11) if self.icon_font else None, anchor='center')
-        ic.pack(side='left', padx=(8, 6), pady=7)
-        lb = tk.Label(row, text=text, anchor='w', font='SunValleyBodyFont'); lb.pack(side='left', fill='x', expand=True, pady=7)
+        ic = tk.Label(row, text='' if self._icon_font_path() else (self.NAV_ICONS.get(key, '') if self.icon_font else ''),
+                      anchor='center', cursor='hand2')
+        ic.pack(side='left', padx=(8, 8), pady=5)
+        lb = tk.Label(row, text=text, anchor='w', font='SunValleyBodyFont', cursor='hand2'); lb.pack(side='left', fill='x', expand=True, pady=5)
         row.parts = (row, ic, lb); row.key = key; row.cget_text = text
         for w in row.parts:
             w.bind('<Button-1>', lambda e: cmd()); w.bind('<Enter>', lambda e, r=row: self._nav_hover(r, True))
@@ -964,8 +1170,57 @@ class App(Root):
         self.nav[key] = row
         return row
 
+    def _set_nav_item(self, key, text):
+        """One row of the Settings section list on the left of the Settings page."""
+        row = tk.Frame(self.set_nav_frame, cursor='hand2'); row.pack(side='top', fill='x', padx=4, pady=1)
+        lb = tk.Label(row, text=text, anchor='w', font='SunValleyBodyFont', cursor='hand2', padx=10, pady=7)
+        lb.pack(fill='x')
+        row.parts = (row, lb); row.key = key
+        for w in row.parts:
+            w.bind('<Button-1>', lambda e, k_=key: self.show_settings_section(k_))
+            w.bind('<Enter>', lambda e, r=row: self._set_nav_hover(r, True))
+            w.bind('<Leave>', lambda e, r=row: self._set_nav_hover(r, False))
+        row.invoke = lambda k_=key: self.show_settings_section(k_)
+        self.set_nav[key] = row
+        return row
+
+    def _set_nav_hover(self, row, on):
+        c = self.SIDE_COLORS['dark' if self.theme == 'dark' else 'light']
+        bg = c['sel'] if self.set_section == row.key else (c['hover'] if on else c['bg'])
+        for w in row.parts: w.config(background=bg)
+
+    def show_settings_section(self, key):
+        """Show one Settings section at a time (save / cloud / ai / setup / language / general)."""
+        if key not in self.set_sections: return
+        for k_, f in self.set_sections.items():
+            if k_ == key: f.pack(fill='x')
+            else: f.pack_forget()
+        self.set_section = key
+        if hasattr(self, 'settings_canvas'):
+            self.settings_canvas.yview_moveto(0.0)
+        self.side_colors()
+
+    def _on_settings_outer_resize(self, event):
+        """On very narrow windows, move the Settings section list to a compact strip along the top."""
+        w = event.width
+        if w < 60 or not hasattr(self, 'set_nav_frame'): return
+        k = self.winfo_fpixels('1i') / 96
+        top = w < round(540 * k)
+        if getattr(self, '_set_nav_top', None) == top: return
+        self._set_nav_top = top
+        self.set_nav_frame.pack_forget()
+        for r in self.set_nav.values(): r.pack_forget()
+        if top:
+            self.set_nav_frame.pack_propagate(True)
+            self.set_nav_frame.pack(side='top', fill='x', padx=14, pady=(4, 4), before=self.set_nav_frame.master.winfo_children()[1])
+            for r in self.set_nav.values(): r.pack(side='left', padx=2, pady=2)
+        else:
+            self.set_nav_frame.config(width=self._set_nav_w); self.set_nav_frame.pack_propagate(False)
+            self.set_nav_frame.pack(side='left', fill='y', padx=(14, 0), pady=(4, 14), before=self.set_nav_frame.master.winfo_children()[1])
+            for r in self.set_nav.values(): r.pack(side='top', fill='x', padx=4, pady=1)
+
     def _nav_selected(self, key):
-        return key == self.page or (key == 'assistant' and self.ai_open)
+        return key == getattr(self, 'page', None) or (key == 'assistant' and self.ai_open)
 
     def _studio_mark(self, k):
         """Bottom of the sidebar: the Shadow Studio logo + name, quiet (muted, small, spaced letters); a click opens the
@@ -1012,8 +1267,8 @@ class App(Root):
         vs = ttk.Scrollbar(outer, orient='vertical', command=cv.yview); cv.configure(yscrollcommand=vs.set)
         vs.pack(side='right', fill='y'); cv.pack(side='left', fill='both', expand=True)
         inner = ttk.Frame(cv); win = cv.create_window(0, 0, window=inner, anchor='nw')
-        inner.bind('<Configure>', lambda e: cv.configure(scrollregion=cv.bbox('all'), width=inner.winfo_reqwidth()))
-        cv.bind('<Configure>', lambda e: cv.itemconfigure(win, width=e.width))
+        inner.bind('<Configure>', lambda e: cv.configure(scrollregion=cv.bbox('all')))
+        cv.bind('<Configure>', lambda e: (cv.itemconfigure(win, width=e.width), self._on_settings_resize(e.width)))
         def wheel(e):
             if cv.yview() != (0.0, 1.0): cv.yview_scroll(int(-e.delta / 120) or (-1 if e.delta > 0 else 1), 'units')
         cv.bind('<Enter>', lambda e: cv.bind_all('<MouseWheel>', wheel)); cv.bind('<Leave>', lambda e: cv.unbind_all('<MouseWheel>'))
@@ -1022,9 +1277,10 @@ class App(Root):
         return inner
 
     def side_colors(self):
-        """Paint the sidebar for the current theme (a plain Tk frame: sv-ttk does not colour it)."""
+        """Paint the sidebar, colored nav tiles, and Settings section list for the current theme."""
         if not hasattr(self, 'side'): return
-        c = self.SIDE_COLORS['dark' if self.theme == 'dark' else 'light']
+        mode = 'dark' if self.theme == 'dark' else 'light'
+        c = self.SIDE_COLORS[mode]; nc = self.NAV_COLORS[mode]
         self.side.config(background=c['bg'])
         try:
             bg = ttk.Style(self).lookup('TFrame', 'background') or None
@@ -1034,6 +1290,8 @@ class App(Root):
             if isinstance(w, tk.Frame) and not hasattr(w, 'key'):
                 w.config(background=c['bg'])
                 for x in w.winfo_children(): x.config(background=c['bg'])
+        for hd in getattr(self, '_side_headings', ()):
+            hd.config(background=c['bg'], foreground=c['muted'])
         self.side_title.config(foreground=c['fg_sel']); self.side_ver.config(foreground=c['muted'])
         if hasattr(self, 'studio_box'):   # the Shadow Studio mark: line in the theme's line colour, quiet text
             for w in self.side.winfo_children():
@@ -1042,7 +1300,122 @@ class App(Root):
         for row in self.nav.values():
             sel = self._nav_selected(row.key); bg = c['sel'] if sel else c['bg']
             for w in row.parts: w.config(background=bg)
-            row.parts[1].config(foreground=c['fg_sel'] if sel else c['muted']); row.parts[2].config(foreground=c['fg_sel'] if sel else c['fg'])
+            tile = self._tile_icon(self.NAV_ICONS.get(row.key, ''), nc.get(row.key, '#64748b'))
+            if tile is not None:
+                row.parts[1].config(image=tile, text=''); row._tile = tile
+            else:
+                row.parts[1].config(foreground=c['fg_sel'] if sel else c['muted'])
+            row.parts[2].config(foreground=c['fg_sel'] if sel else c['fg'])
+        if hasattr(self, 'set_nav_frame'):
+            self.set_nav_frame.config(background=c['bg'])
+            for row in self.set_nav.values():
+                sel = self.set_section == row.key; bg = c['sel'] if sel else c['bg']
+                for w in row.parts: w.config(background=bg)
+                row.parts[1].config(foreground=c['fg_sel'] if sel else c['fg'])
+        if hasattr(self, 'cli_more_btn'):
+            self.cli_more_btn.config(foreground='#58a6ff' if mode == 'dark' else '#0b57d0')
+
+    def _refresh_btn_icons(self):
+        """Redraw Pillow button glyph icons for the current theme (matches Accent.TButton and normal button fg)."""
+        if not hasattr(self, '_icon_btns'): return
+        fg_norm = '#e6edf3' if self.theme == 'dark' else '#1f2328'
+        fg_acc = '#000000' if self.theme == 'dark' else '#ffffff'
+        for btn, key, accent in self._icon_btns:
+            img = self._glyph_icon(self.BTN_ICONS.get(key, ''), fg_acc if accent else fg_norm, size_pt=13)
+            if img is not None:
+                btn.config(image=img); btn._icon_img = img
+
+    def _tree_tag_colors(self):
+        """Configure readable status colors on the queue Treeview for dark and light themes."""
+        if not hasattr(self, 'tree'): return
+        cols = self.STATUS_COLORS['dark' if self.theme == 'dark' else 'light']
+        for tag, fg in cols.items():
+            self.tree.tag_configure(tag, foreground=fg)
+
+    @staticmethod
+    def _status_tag(status):
+        """Map an English row status string to its Treeview color tag."""
+        s = (status or '').strip().lower()
+        if not s or s.startswith('queued'): return 'st_queued'
+        if s.startswith('done'): return 'st_done'
+        if s.startswith(('error', 'fail')): return 'st_err'
+        if s.startswith(('skip', 'cancel')): return 'st_warn'
+        return 'st_run'
+
+    def _update_opt_summary(self):
+        """Build the one-line Options summary on the Queue page."""
+        if not hasattr(self, 'opt_summary'): return
+        p = self.preset.get()
+        q = p.split('(')[0].strip()
+        if '1080p' in p: q += ' 1080p'
+        elif '720p' in p: q += ' 720p'
+        elif '1440p' in p: q += ' 1440p'
+        elif '4K' in p: q = '4K'
+        f = self.fmt.get()
+        fm = tr('Format auto') if f == FORMAT_AUTO else f.split(' ')[0]
+        sm = sound_mode(self.snd.get())
+        sn = { 'auto': tr('Sound auto'), 'generated': tr('Sound: scene'), 'none': tr('Sound: silent'),
+               'file': tr('Sound: file') }[sm]
+        fc = self.folder_choice.get()
+        fl = tr('Folder auto') if fc == FOLDER_AUTO else (tr('Folder: none') if fc == FOLDER_NONE else fc)
+        self.opt_summary.config(text=f'{q}  ·  {fm}  ·  {sn}  ·  {fl}')
+
+    def toggle_options(self):
+        """Expand or collapse the Options panel above the summary bar."""
+        self._opt_open = not self._opt_open
+        if self._opt_open:
+            self._opt_frame.pack(side='bottom', fill='x', padx=14, pady=(0, 6), before=self._opt_bar)
+            self.opt_toggle_btn.config(text=tr('Done'))
+        else:
+            self._opt_frame.pack_forget()
+            self.opt_toggle_btn.config(text=tr('Change'))
+
+    def open_stop_menu(self):
+        """Merged Stop button menu: Stop this scene / Stop the queue."""
+        m = tk.Menu(self, tearoff=0)
+        m.add_command(label=tr('Stop this scene'), command=self.do_cancel_current)
+        m.add_command(label=tr('Stop the queue'), command=self.do_cancel)
+        m.tk_popup(self.stop_menu_btn.winfo_rootx(), self.stop_menu_btn.winfo_rooty() + self.stop_menu_btn.winfo_height())
+
+    def open_more_menu(self):
+        """Rarely used queue actions + Projects (save / open .shadow)."""
+        m = tk.Menu(self, tearoff=0)
+        m.add_command(label=tr('Preview'), command=self.preview)
+        m.add_command(label=tr('Remove'), accelerator='Del', command=self.remove)
+        m.add_command(label=tr('Clear'), command=self.clear)
+        m.add_command(label=tr('AI...'), command=self.open_ai)
+        m.add_separator()
+        m.add_command(label=tr('Open project...'), command=self.open_project)
+        m.add_command(label=tr('Save project...'), command=self.save_project)
+        m.add_command(label=tr('Save project as...'), command=lambda: self.save_project(save_as=True))
+        m.tk_popup(self.more_btn.winfo_rootx(), self.more_btn.winfo_rooty() + self.more_btn.winfo_height())
+
+    def _open_row_folder(self):
+        """Open the selected scene's output folder if it exists, else the main Save to folder."""
+        f = self._selected_path()
+        if f:
+            mp4 = self.out_mp4.get(f)
+            if mp4 and os.path.isdir(os.path.dirname(mp4)): open_path(os.path.dirname(mp4)); return
+            sub = os.path.join(self.out_dir.get(), scene_folder_name(f))
+            if os.path.isdir(sub): open_path(sub); return
+        self.open_out()
+
+    def _on_tree_right_click(self, event):
+        """Right-click context menu on a queue row."""
+        iid = self.tree.identify_row(event.y)
+        if iid and iid not in self.tree.selection():
+            self.tree.selection_set(iid); self._update_narr_btn()
+        if not self.tree.selection(): return
+        f = self._selected_path()
+        m = self.tree_menu = tk.Menu(self, tearoff=0)
+        m.add_command(label=tr('Preview'), command=self.preview)
+        m.add_command(label=tr('Check frames'), command=self.check_frames)
+        m.add_command(label=tr('Narration...'), command=self.open_narration_dialog,
+                      state='disabled' if self._narr_blocked(f) else 'normal')
+        m.add_command(label=tr('Open output folder'), command=self._open_row_folder)
+        m.add_separator()
+        m.add_command(label=tr('Remove'), accelerator='Del', command=self.remove)
+        m.tk_popup(event.x_root, event.y_root)
 
     def show_page(self, name):
         """Queue / Settings / About in the page area; the sidebar marks the open one."""
@@ -1053,11 +1426,141 @@ class App(Root):
         self.side_colors()
 
     def toggle_sidebar(self):
-        """The menu button: hide or show the sidebar (remembered in the settings)."""
-        self.side_open = not self.side_open
-        if self.side_open: self.side.pack(side='left', fill='y', before=self.body)
-        else: self.side.pack_forget()
-        self.save()
+        """The menu button: hide or show the sidebar (remembered in the settings, except when overriding auto-hide on a narrow window)."""
+        shown = bool(self.side.winfo_manager())
+        narrow = self.winfo_width() > 50 and self.winfo_width() < getattr(self, '_side_need', 0)
+        if not shown:
+            self.side.pack(side='left', fill='y', before=self.body)
+            if self._side_auto:
+                self._side_auto = False; self._side_forced = narrow
+            else:
+                self.side_open = True; self._side_forced = narrow; self.save()
+        else:
+            self.side.pack_forget()
+            if self._side_forced and narrow:
+                self._side_forced = False; self._side_auto = True
+            else:
+                self.side_open = False; self._side_auto = False; self._side_forced = False; self.save()
+
+    def _sync_sidebar(self, width):
+        """3.42: hide the sidebar automatically when narrower than sidebar + page, and show it again when there is room,
+        without touching the saved 'sidebar' setting."""
+        need = getattr(self, '_side_need', 0)
+        if width < 50 or not need: return
+        if width < need:
+            if self.side_open and not self._side_forced and self.side.winfo_manager():
+                self.side.pack_forget(); self._side_auto = True
+        else:
+            self._side_forced = False
+            if self._side_auto and self.side_open and not self.side.winfo_manager():
+                self.side.pack(side='left', fill='y', before=self.body); self._side_auto = False
+
+    def _on_win_resize(self, event):
+        if event.widget is not self: return
+        self._sync_sidebar(event.width)
+
+    def _measure_reflow(self):
+        """Natural single-row widths measured once before any shrinking, used to decide when rows wrap."""
+        self._bt_1row = sum(b.winfo_reqwidth() for b in self._bt_list) + 6 * (len(self._bt_list) - 1) + 48
+        self._act_1row = sum(b.winfo_reqwidth() for b in self._act_list) + 6 * (len(self._act_list) - 1) + 32
+        self._opt_2col = self._opt_frame.winfo_reqwidth() + 28
+
+    def _fit_tree(self, event=None):
+        """Scale the queue columns proportionally to the Treeview width (down to minwidth) so all 7 fit on narrow windows."""
+        w = event.width if event is not None else self.tree.winfo_width()
+        if w < 60 or abs(w - self._tree_w) < 2: return
+        self._tree_w = w
+        k = self.winfo_fpixels('1i') / 96
+        tot = sum(wt for _, _, wt, _ in self._tree_cols)
+        avail = max(w - 4, 1)
+        widths = {c: max(round(mw * k), int(avail * wt / tot)) for c, _, wt, mw in self._tree_cols}
+        rem = avail - sum(widths.values())
+        if rem > 0: widths['name'] += rem
+        for c, cw in widths.items():
+            self.tree.column(c, width=cw)
+
+    def _reflow_grid(self, frame, widgets, cols):
+        for i in range(max(len(widgets), cols)):
+            frame.columnconfigure(i, weight=1 if i < cols else 0)
+        for i, w in enumerate(widgets):
+            r, c = i // cols, i % cols
+            w.grid(row=r, column=c, sticky='we', padx=(0 if c == 0 else 6, 0), pady=(0 if r == 0 else 6, 0))
+
+    def _layout_options(self, cols):
+        if self._opt_cols == cols: return
+        self._opt_cols = cols
+        op = self._opt_frame
+        if cols == 2:
+            for i, (lb, cb) in enumerate(self._opt_pairs):
+                r, c = i % 3, (i // 3) * 2
+                lb.grid(row=r, column=c, sticky='w', pady=2, padx=(0 if c == 0 else 18, 0))
+                cb.grid(row=r, column=c + 1, sticky='we', padx=8, pady=2)
+            self._opt_snd_lbl.grid(row=2, column=2, columnspan=2, sticky='w', padx=(18, 0))
+            op.columnconfigure(1, weight=1); op.columnconfigure(3, weight=1)
+        else:
+            for i, (lb, cb) in enumerate(self._opt_pairs):
+                lb.grid(row=i, column=0, sticky='w', pady=2, padx=0)
+                cb.grid(row=i, column=1, sticky='we', padx=8, pady=2)
+            self._opt_snd_lbl.grid(row=len(self._opt_pairs), column=0, columnspan=2, sticky='w', padx=0)
+            op.columnconfigure(1, weight=1); op.columnconfigure(3, weight=0)
+
+    def _on_queue_resize(self, event):
+        w = event.width
+        if w < 60 or not hasattr(self, '_bt_1row'): return
+        self.drop.config(wraplength=max(200, w - 80))
+        bt_cols = 5 if w >= self._bt_1row else 3
+        if bt_cols != self._bt_cols: self._reflow_grid(self._bt_frame, self._bt_list, bt_cols); self._bt_cols = bt_cols
+        self._layout_options(2 if w >= self._opt_2col else 1)
+        act_cols = 4 if w >= self._act_1row else 2
+        if act_cols != self._act_cols: self._reflow_grid(self._act_frame, self._act_list, act_cols); self._act_cols = act_cols
+
+    def _layout_cloud_grid(self, cols):
+        if self._cloud_cols == cols: return
+        self._cloud_cols = cols
+        for i, (lb, st, b) in enumerate(self._cloud_grid):
+            r, c = (i // 2, (i % 2) * 3) if cols == 2 else (i, 0)
+            lb.grid(row=r, column=c, sticky='w', pady=2)
+            st.grid(row=r, column=c + 1, sticky='w', padx=(8, 4))
+            b.grid(row=r, column=c + 2, sticky='w', padx=(0, 24 if cols == 2 else 0), pady=2)
+
+    def _layout_setup(self, stacked):
+        if self._env_stacked == stacked: return
+        self._env_stacked = stacked
+        self._env_dots.pack_forget(); self._env_btns.pack_forget()
+        if stacked:
+            self._env_dots.pack(anchor='w', pady=(0, 6)); self._env_btns.pack(anchor='w')
+        else:
+            self._env_dots.pack(side='left'); self._env_btns.pack(side='right')
+
+    def _layout_auth(self, stacked):
+        if self._ar_stacked == stacked: return
+        self._ar_stacked = stacked
+        for w in (self.auth_title, *self.auth_radios, self.login_btn): w.grid_forget()
+        if stacked:
+            self.auth_title.grid(row=0, column=0, columnspan=3, sticky='w', pady=(0, 4))
+            self.auth_radios[0].grid(row=1, column=0, sticky='w')
+            self.auth_radios[1].grid(row=1, column=1, sticky='w', padx=(12, 0))
+            self.login_btn.grid(row=1, column=2, sticky='w', padx=(16, 0))
+        else:
+            self.auth_title.grid(row=0, column=0, sticky='w')
+            self.auth_radios[0].grid(row=0, column=1, sticky='w', padx=(12, 0))
+            self.auth_radios[1].grid(row=0, column=2, sticky='w', padx=(12, 0))
+            self.login_btn.grid(row=0, column=3, sticky='w', padx=(16, 0))
+
+    def _on_settings_resize(self, width):
+        if width < 60 or not hasattr(self, '_settings_wrap'): return
+        k = self.winfo_fpixels('1i') / 96
+        for lb, pad in self._settings_wrap:
+            lb.config(wraplength=max(200, width - pad))
+        self._layout_cloud_grid(2 if width >= round(620 * k) else 1)
+        self._layout_setup(width < round(520 * k))
+        self._layout_auth(width < round(580 * k))
+
+    def _on_about_resize(self, event):
+        if event.width < 60 or not hasattr(self, '_about_wrap'): return
+        k = self.winfo_fpixels('1i') / 96
+        wl = max(200, event.width - round(44 * k))
+        for lb in self._about_wrap: lb.config(wraplength=wl)
 
     # ------------------------------------------------------------------ Settings: storage, Claude (MCP), AI account (3.30)
     def use_storage(self, path, label='', pick=None):
@@ -1097,8 +1600,8 @@ class App(Root):
         self.check_mcp(); self._clients_id = self.after(45000, self._poll_clients)
 
     def show_mcp(self, st, toast=None):
-        """Paint the AI connections rows from ai_clients.status(): green light + ticked = connected, 'In use now (n)' while
-        it runs Seekframe; apps not on this PC are listed in one grey line instead of a row."""
+        """Paint the AI connections rows from ai_clients.status(): installed/connected always shown; not-installed apps
+        hidden behind a 'Show more' link (3.43)."""
         if not hasattr(self, 'cli_rows'): return
         toast = toast or notify
         green, grey = '#3fb950', '#888'
@@ -1109,15 +1612,18 @@ class App(Root):
             row = self.cli_rows.get(s['key'])
             if not row: continue
             using[s['key']] = s['using']
-            if not (s['installed'] or s['connected']):   # 3.34: not on this PC: a row with its install command to copy
+            if not (s['installed'] or s['connected']):   # 3.43: hidden behind "Show more" until expanded
                 row['var'].set(False); row['cb'].state(['disabled']); row['dot'].config(foreground=grey)
                 if not row.get('copied'): row['st'].config(text=tr('Not installed'), foreground=grey)
-                row['inst'].grid(); missing.append(s['name']); continue
+                missing.append(s['key']); continue
+            for w_ in (row['dot'], row['cb'], row['st']): w_.grid()
             row['inst'].grid_remove()
             row['var'].set(bool(s['connected'])); row['cb'].state(['!disabled'])
             row['dot'].config(foreground=green if s['connected'] else grey)
             row['st'].config(text=tr('In use now ({0})', s['using']) if s['using'] else (tr('Connected') if s['connected'] else tr('Not connected')),
                              foreground=green if s['using'] else grey)
+        self._cli_missing_keys = set(missing)
+        self._apply_cli_visibility()
         self.cli_missing.config(text=tr('Another app is using Seekframe now ({0}).', other) if other else '')
         if other: self.cli_missing.pack(anchor='w', pady=(4, 0), before=self.engine_row)
         else: self.cli_missing.pack_forget()
@@ -1127,6 +1633,26 @@ class App(Root):
                     toast(tr('Seekframe connected'), tr('{0} is now using Seekframe.', ai_clients.BY_KEY[key_].name))
         self._using_prev = using
         self.mcp_state = st
+
+    def _apply_cli_visibility(self):
+        miss = getattr(self, '_cli_missing_keys', set())
+        show = getattr(self, '_cli_show_more', False)
+        for k_, row in self.cli_rows.items():
+            if k_ in miss:
+                for w_ in (row['dot'], row['cb'], row['st'], row['inst']):
+                    if show: w_.grid()
+                    else: w_.grid_remove()
+        if hasattr(self, 'cli_more_btn'):
+            if miss:
+                self.cli_more_btn.config(text=tr('Show less') if show else tr('Show more ({0})', len(miss)))
+                if not self.cli_more_btn.winfo_manager():
+                    self.cli_more_btn.pack(anchor='w', pady=(4, 0), after=self.cli_box)
+            else:
+                self.cli_more_btn.pack_forget()
+
+    def toggle_cli_more(self):
+        self._cli_show_more = not getattr(self, '_cli_show_more', False)
+        self._apply_cli_visibility()
 
     def on_client(self, key, wait=False, toast=None, **kw):
         """A tick box: connect Seekframe to that AI app (or remove it), in a thread; then a notification and a re-check."""
@@ -1421,6 +1947,8 @@ class App(Root):
                 self._scale_theme()
                 i18n.apply_fonts(self)   # 3.20: a Windows font that has the language's letters (Arabic, Hindi, Chinese, Japanese)
                 self.side_colors()
+                self._refresh_btn_icons()
+                self._tree_tag_colors()
             except Exception: log.exception('theme')
         dark_titlebar(self, self.theme == 'dark')
     def _light_gray(self):
@@ -1616,7 +2144,7 @@ class App(Root):
                 with open(f, encoding='utf-8', errors='replace') as fh:
                     if narrate_module().is_narrated(fh.read()): self.embedded.add(f)
             except Exception: pass
-            self.rows[f] = self.tree.insert('', 'end', values=(self._row_name(f), i18n.status('Queued'), '—', '', '', '', ''))
+            self.rows[f] = self.tree.insert('', 'end', values=(self._row_name(f), i18n.status('Queued'), '—', '', '', '', ''), tags=('st_queued',))
             self._auto_narration(f)
             self._refresh_name(f)
             if sound_mode(self.snd.get()) == 'auto':
@@ -1714,9 +2242,12 @@ class App(Root):
         iid = self.rows.get(f)
         if not iid or not self.tree.exists(iid): return
         v = list(self.tree.item(iid, 'values'))
-        if status is not None: v[1] = i18n.status(status)   # shown translated; the code keeps the English text
+        kw = {}
+        if status is not None:
+            v[1] = i18n.status(status)   # shown translated; the code keeps the English text
+            kw['tags'] = (self._status_tag(status),)
         if dur is not None: v[2] = dur
-        self.tree.item(iid, values=v)
+        self.tree.item(iid, values=v, **kw)
     def _drop(self, paths):
         """Take files out of the list, except the one rendering right now. Returns True if that one was asked for."""
         kept = False
@@ -1833,6 +2364,7 @@ class App(Root):
                          skip_done=bool(self.skip_done.get()), folder=self.folder_choice.get())
         self._spf = {}; self._run_t0 = {}; self._cur_left = None   # time estimate: measured again in every batch
         self.cancel.clear(); self.go.config(state='disabled'); self.stop.config(state='normal'); self.stop_cur.config(state='normal')
+        if hasattr(self, 'stop_menu_btn'): self.stop_menu_btn.config(state='normal')
         self.bar['value'] = 0; self.pct.config(text='0%')
         preset = rc.PRESETS[self.preset.get()]
         log.info('batch start: %d file(s), preset=%s, format=%s, sound=%s', len(jobs), self.preset.get(), self.fmt.get(), mode)
@@ -2008,6 +2540,7 @@ class App(Root):
                 elif m[0] == 'end':
                     _, done, failed, warns, cancelled, skipped = m
                     self.go.config(state='normal'); self.stop.config(state='disabled'); self.stop_cur.config(state='disabled')
+                    if hasattr(self, 'stop_menu_btn'): self.stop_menu_btn.config(state='disabled')
                     txt = (('Cancelled. ' if cancelled else '') + f'{len(done)} done' + (f', {len(failed)} failed' if failed else '')
                            + (f', {len(skipped)} skipped (up to date)' if skipped else ''))
                     self._cur_left = None; self.update_eta(); eta_dirty = False

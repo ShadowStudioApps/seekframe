@@ -131,9 +131,14 @@ try:
     check('S8 Claude Code: ticked, green, "In use now (2)"', r['claude_code']['var'].get() and str(r['claude_code']['dot'].cget('foreground')) == '#3fb950'
           and r['claude_code']['st'].cget('text') == 'In use now (2)')
     check('S8 Claude Desktop / Gemini / Codex shown, not ticked', all(r[k]['cb'].winfo_manager() == 'grid' and not r[k]['var'].get() for k in ('claude_desktop', 'gemini', 'codex')))
-    check('S8 apps not on this PC (3.34): their row stays, tick box off, "Not installed" + Copy install command',
+    check('S8 apps not on this PC (3.43): hidden behind "Show more" by default',
+          not r['cursor']['cb'].winfo_manager() and not r['cursor']['inst'].winfo_manager()
+          and w.cli_more_btn.winfo_manager() == 'pack' and 'Show more' in w.cli_more_btn.cget('text'))
+    w.toggle_cli_more(); w.update()
+    check('S8 clicking "Show more" reveals not-installed apps with tick box off, "Not installed" + Copy install command',
           r['cursor']['cb'].winfo_manager() == 'grid' and r['cursor']['cb'].instate(['disabled']) and r['cursor']['st'].cget('text') == 'Not installed'
-          and r['cursor']['inst'].winfo_manager() == 'grid' and not r['claude_code']['inst'].winfo_manager())
+          and r['cursor']['inst'].winfo_manager() == 'grid' and not r['claude_code']['inst'].winfo_manager()
+          and w.cli_more_btn.cget('text') == 'Show less')
     clip = []; w.clipboard_clear = lambda: clip.clear(); w.clipboard_append = lambda x: clip.append(x)   # never the owner's real clipboard
     cmd = w.copy_install('cursor'); w.update()
     check('S8 Copy install command puts the winget command on the clipboard and says what to do', cmd == 'winget install -e --id Anysphere.Cursor'
@@ -227,6 +232,59 @@ try:
             app.ai_tasks.GEMINI_KEY_FILE = real_gk; app.ai_tasks.GEMINI_AUTH = 'account'; app.ai_tasks.ENGINE = 'claude'
     finally:
         assistant.KEY_FILE = real_key; assistant.AUTH_MODE = 'subscription'
+    # S13 (3.42) small minsize (Windows Snap) + auto-hide sidebar when narrow without touching saved 'sidebar' + Queue reflow
+    mw, mh = w.minsize()
+    exp_mw, exp_mh = int(w.winfo_fpixels('4.5i')), int(w.winfo_fpixels('4i'))
+    check('S13 minsize is ~4.5i x 4i, not the wide content width', abs(mw - exp_mw) <= 2 and abs(mh - exp_mh) <= 2
+          and mw < w._side_need, f'minsize={(mw, mh)}, expected={(exp_mw, exp_mh)}, side_need={w._side_need}')
+    w.show_page('queue'); saved.clear()
+    narrow_w = max(mw + 20, min(w._side_need - 120, w.winfo_screenwidth() // 2))
+    w.geometry(f'{narrow_w}x{max(mh + 40, 1020)}+0+0'); w.update()
+    check('S13 narrower than sidebar + page hides the sidebar automatically without changing the saved setting',
+          not w.side.winfo_manager() and w.side_open is True and 'sidebar' not in saved,
+          f'w={w.winfo_width()}, need={w._side_need}, side={w.side.winfo_manager()!r}, saved={saved}')
+    w.toggle_sidebar(); w.update()
+    check('S13 menu button still shows the sidebar while narrow', bool(w.side.winfo_manager()) and w.side_open is True)
+    w.toggle_sidebar(); w.update()
+    check('S13 menu button hides it again while narrow without changing side_open',
+          not w.side.winfo_manager() and w.side_open is True and 'sidebar' not in saved)
+    wide_w = min(w.winfo_screenwidth() - 20, w._side_need + 60)
+    w.geometry(f'{wide_w}x{max(mh + 40, 1020)}+0+0'); w.update()
+    check('S13 widening back shows the sidebar again automatically',
+          bool(w.side.winfo_manager()) if wide_w >= w._side_need else True,
+          f'w={w.winfo_width()}, need={w._side_need}, side={w.side.winfo_manager()!r}')
+    # Queue reflow at narrow width (near minsize): Treeview columns shrink to fit, buttons/Options/checks wrap
+    w.geometry(f'{mw + 30}x{max(mh + 40, 1020)}+0+0'); w.update()
+    cols = ('name', 'status', 'dur', 'audio', 'fmt', 'time', 'folder')
+    col_sum = sum(w.tree.column(c, 'width') for c in cols)
+    check('S13 Treeview columns stretch and shrink to fit narrow window',
+          all(bool(w.tree.column(c, 'stretch')) for c in cols) and col_sum <= w.tree.winfo_width() + 8,
+          f'col_sum={col_sum}, tree_w={w.tree.winfo_width()}')
+    check('S13 narrow Queue wraps buttons and Options (action buttons fit or wrap)',
+          w._bt_cols == 3 and w._opt_cols == 1 and w._act_frame.winfo_reqwidth() <= w.winfo_width(),
+          (w._bt_cols, w._opt_cols, w._act_cols, w._act_frame.winfo_reqwidth(), w.winfo_width()))
+    # S14 (3.43) window redesign: colored sidebar tiles + headings, status tags, button icons, Options summary, Settings sections
+    check('S14 sidebar has colored Pillow icon tiles and Create / Publish / Help headings',
+          all(getattr(w.nav[k], '_tile', None) is not None for k in ('queue', 'new', 'ai', 'youtube', 'cloud', 'assistant', 'settings', 'about'))
+          and [h.cget('text') for h in w._side_headings] == ['CREATE', 'PUBLISH', 'HELP'])
+    check('S14 Treeview status tags map Done / Rendering / Error / Skipped / Queued',
+          w._status_tag('Done · QC OK') == 'st_done' and w._status_tag('Rendering 50%') == 'st_run'
+          and w._status_tag('Checking...') == 'st_run' and w._status_tag('Error') == 'st_err'
+          and w._status_tag('Skipped (up to date)') == 'st_warn' and w._status_tag('Cancelled') == 'st_warn'
+          and w._status_tag('Queued') == 'st_queued')
+    check('S14 main buttons have Pillow icons',
+          all(getattr(b, '_icon_img', None) is not None for b in (w.go, w.add_btn, w.add_folder_btn, w.check_btn, w.narr_btn, w.open_out_btn, w.yt_btn, w.stop_menu_btn, w.more_btn)))
+    check('S14 Options starts collapsed to a summary line + Change button',
+          not w._opt_frame.winfo_manager() and w.opt_toggle_btn.cget('text') == 'Change' and '·' in w.opt_summary.cget('text'))
+    w.toggle_options(); w.update()
+    check('S14 Change expands the Options panel and toggles to Done', w._opt_frame.winfo_manager() == 'pack' and w.opt_toggle_btn.cget('text') == 'Done')
+    w.toggle_options(); w.update()
+    check('S14 Done collapses Options again', not w._opt_frame.winfo_manager() and w.opt_toggle_btn.cget('text') == 'Change')
+    w.show_page('settings'); w.show_settings_section('general'); w.update()
+    check('S14 Settings section list shows one section at a time (General holds the 3 checkboxes + Open log)',
+          w.set_section == 'general' and w.set_sections['general'].winfo_manager() == 'pack'
+          and not w.set_sections['save'].winfo_manager() and len(w._chk_list) == 3
+          and str(w.open_log_btn).startswith(str(w.set_sections['general'])))
 finally:
     w.destroy()
 # S3: a saved hidden sidebar starts hidden

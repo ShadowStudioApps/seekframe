@@ -3,6 +3,25 @@
 Every release is on the [Releases](../../releases) page with its `Seekframe-<version>-Setup.exe`. Installed copies update
 themselves: Seekframe shows **Update to vX.Y** when a new release is out.
 
+## 3.43
+- **Window redesign**:
+  - **Sidebar**: colored rounded icon tiles (drawn with Pillow from Windows' icon font, DPI-scaled, dark and light) grouped
+    under *Create* (Queue, New video, AI tools), *Publish* (YouTube, Cloud), *Help* (Assistant), and *Settings / About* at
+    the bottom.
+  - **Queue**: colored status text in the table (green Done, blue Rendering/Checking, red Error, amber Skipped/Cancelled,
+    gray Queued), icons on the main buttons, a one-line Options summary bar with a *Change* button that opens the full
+    options panel, a merged *Stop* menu (*Stop this scene* / *Stop the queue*), a *More* menu (Preview, Remove, Clear, AI,
+    Projects), a right-click menu on queue rows, and keyboard shortcuts (`Ctrl+O`, `Ctrl+R`, `Delete`, `Ctrl+,`) with tooltips.
+  - **Settings**: left section list (*Save to*, *Cloud*, *AI connections*, *Setup*, *Language*, *General*) showing one
+    section at a time; *AI connections* hides apps that are not installed behind *Show more*; *General* holds the three
+    queue checkboxes and *Open log*.
+
+## 3.42
+- **Windows Snap & narrow windows**: Seekframe can now be snapped to half or a quarter of the screen (including on 4K
+  displays at 250% scaling). The minimum window size is now ~4.5 × 4 inches instead of the full table width, the sidebar
+  hides automatically when the window is narrower than sidebar + page (and comes back when widened, without changing the
+  saved sidebar setting; the menu button still shows it), and the Queue, Settings and About pages reflow to fit.
+
 ## 3.41
 - **Long narrated videos render again**: a scene of about 11 minutes or more with the sound *Generated* stopped with
   `TargetClosedError` before the first frame. The sound now leaves the browser in small pieces instead of one huge one
