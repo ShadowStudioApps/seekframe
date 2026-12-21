@@ -435,5 +435,6 @@
   "ready": "準備完了",
   "{0} active": "{0} 実行中",
   "{0} done": "{0} 完了",
-  "{0} queued": "{0} 待機中"
+  "{0} queued": "{0} 待機中",
+  "Drop scenes here (Ctrl+O)": "ここにシーンをドロップ (Ctrl+O)"
 }

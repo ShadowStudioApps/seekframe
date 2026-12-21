@@ -435,5 +435,6 @@
   "ready": "prêt",
   "{0} active": "{0} actif(s)",
   "{0} done": "{0} terminé(s)",
-  "{0} queued": "{0} en attente"
+  "{0} queued": "{0} en attente",
+  "Drop scenes here (Ctrl+O)": "Déposez des scènes ici (Ctrl+O)"
 }

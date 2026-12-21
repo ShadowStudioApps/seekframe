@@ -70,9 +70,9 @@ Every button, option, output file and QC check is explained in the **[user guide
 | **Free and offline** | No Seekframe account, no paid services. Rendering runs on your PC; nothing leaves it unless you press *Upload* (to your own YouTube channel) or one of the AI buttons (through your own Claude Code - see the [privacy policy](docs/PRIVACY.md)). Only your scenes' own CDN links (e.g. three.js) need the internet. |
 
 <p align="center">
-  <img src="docs/screenshot.png" alt="Seekframe, dark theme: the grouped sidebar and the Orbit view of the queue, each scene a planet with its status and a 9:16 mark for Shorts" width="49%">
-  <img src="docs/screenshot_light.png" alt="Seekframe, light theme: the Film Reel view with episode thumbnails, status and render progress" width="49%">
-  <br><sub>Three ways to see the queue: <b>Orbit</b>, <b>Film Reel</b> and <b>Table</b>.</sub>
+  <img src="docs/screenshot.png" alt="Seekframe, dark theme: the grouped sidebar and the queue as film strips with episode thumbnails, status and a 9:16 mark for Shorts" width="49%">
+  <img src="docs/screenshot_light.png" alt="Seekframe, light theme: the queue with thumbnails, status and render progress" width="49%">
+  <br><sub>The queue shows each scene as a film strip: thumbnail, status, episode check, folder and time.</sub>
 </p>
 
 <p align="center">

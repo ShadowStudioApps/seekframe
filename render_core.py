@@ -1,5 +1,5 @@
 """Shadow rendering engine: HTML scene -> frames -> audio -> MP4. No GUI code here."""
-VERSION = "3.51"
+VERSION = "3.52"
 CAPTIONS_WEBGL = 'captions not supported (WebGL): the voice is added, the word captions are not drawn.'
 import base64, collections, functools, urllib.parse, http.server, os, shutil, subprocess, sys, tempfile, threading, time, wave
 

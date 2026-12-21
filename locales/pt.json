@@ -435,5 +435,6 @@
   "ready": "pronto",
   "{0} active": "{0} ativo(s)",
   "{0} done": "{0} concluído(s)",
-  "{0} queued": "{0} na fila"
+  "{0} queued": "{0} na fila",
+  "Drop scenes here (Ctrl+O)": "Solte cenas aqui (Ctrl+O)"
 }

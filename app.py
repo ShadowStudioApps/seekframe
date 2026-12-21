@@ -540,55 +540,6 @@ def dpi_aware():
     except Exception:
         pass
 
-ORBIT_TABLE_THRESHOLD = 6   # 3.50: default Queue view switches to Table when queue has more than 6 files
-
-def _wrap_two_lines(text, max_line=17):
-    """Wrap a distinctive scene label onto at most 2 readable lines at separator boundaries."""
-    s = (text or '').strip(' _-')
-    if len(s) <= max_line: return s
-    # Keep a trailing -short / _short intact when possible
-    seps = [i for i, ch in enumerate(s) if ch in '_- ']
-    if seps:
-        mid = len(s) // 2
-        # prefer a separator near the middle that keeps both lines balanced
-        cut = min(seps, key=lambda i: abs(i - mid) + (0 if i <= max_line and (len(s) - i - 1) <= max_line else 20))
-        l1 = s[:cut].rstrip(' _-')
-        l2 = s[cut:].lstrip(' _') if s[cut] == '-' else s[cut + 1:].lstrip(' _')
-        if l1 and l2:
-            if len(l1) > max_line: l1 = l1[:max_line - 1].rstrip(' _-') + '…'
-            if len(l2) > max_line + 1:
-                if l2.lower().endswith('-short') or l2.lower().endswith('_short'):
-                    keep = max(3, max_line - 6)
-                    l2 = l2[:keep].rstrip(' _-') + '…' + l2[-6:]
-                else:
-                    l2 = l2[:max_line].rstrip(' _-') + '…'
-            return f'{l1}\n{l2}'
-    l1 = s[:max_line]; l2 = s[max_line:]
-    if len(l2) > max_line: l2 = l2[:max_line - 1] + '…'
-    return f'{l1}\n{l2}'
-
-def orbit_labels(names, max_line=17):
-    """3.50: short, distinctive Orbit planet labels (drops common word-boundary prefix, wraps up to 2 lines)."""
-    stems = [os.path.splitext(re.sub(r'\s*\[voice(?: embedded)?\]$', '', n or ''))[0] for n in names]
-    if len(stems) >= 2:
-        pref = os.path.commonprefix(stems)
-        # Snap prefix back to a clean separator boundary so words aren't chopped mid-letter
-        last_sep = max((i for i, ch in enumerate(pref) if ch in '_- '), default=-1)
-        pref = pref[:last_sep + 1] if last_sep >= 0 else ''
-        while pref:
-            rems = [s[len(pref):].lstrip(' _-') for s in stems]
-            if all(len(r) >= 2 for r in rems):
-                break
-            prev_sep = max((i for i, ch in enumerate(pref[:-1]) if ch in '_- '), default=-1)
-            pref = pref[:prev_sep + 1] if prev_sep >= 0 else ''
-    else:
-        pref = ''
-    out = []
-    for s in stems:
-        rem = s[len(pref):].lstrip(' _-') if pref else s
-        out.append(_wrap_two_lines(rem or s, max_line=max_line))
-    return out
-
 def middle_truncate(text, max_chars):
     """3.51: truncate long filenames in the middle so the end (e.g. '-short.html' and '[voice]') always stays visible."""
     if not text or not max_chars or len(text) <= max_chars:
@@ -682,12 +633,8 @@ class App(Root):
         self.ai_pending = None; self.ai_t0 = None; self.ai_last = None
         self.side_open = bool(cfg.get('sidebar', True))   # 3.28: the sidebar, shown or hidden by the menu button
         self._side_auto = False; self._side_forced = False   # 3.42: auto-hide sidebar when the window is too narrow
-        qv = cfg.get('queue_view', 'orbit')   # 3.49 Horizon: Orbit (default), Film Reel, or Table
-        self.queue_view = qv if qv in ('orbit', 'reel', 'table') else 'orbit'
-        self._orbit_hits = []; self._reel_hits = []; self._orbit_bg_cache = {}
-        self._orbit_pct = 0.0; self._orbit_active = None; self._orbit_stage = ''; self._view_refresh_id = None
-        self._view_manual = False; self._auto_table_done = False   # 3.50: auto-switch to Table when > 6 files
-        self._orbit_tip = None; self._orbit_hover_path = None
+        self.queue_view = 'reel'   # 3.52: one queue view, the film strips (Orbit and the separate Table are gone)
+        self._reel_hits = []; self._view_refresh_id = None
         self._tree_tip = None; self._tree_hover_path = None; self._reel_thumb_cache = {}
         self.protocol('WM_DELETE_WINDOW', self.on_close)
         self.apply_theme()
@@ -998,17 +945,7 @@ class App(Root):
             st = ttk.Style(self); st.configure('Icon.TButton', font=(self.icon_font, 11)); self.menu_btn.config(style='Icon.TButton')
         self.menu_btn.pack(side='left')
         self.page_title = ttk.Label(hdr, text='', font='SunValleySubtitleFont'); self.page_title.pack(side='left', padx=(10, 0))
-        # 3.49 Horizon: Queue view switcher pills (Orbit / Film Reel / Table) + compact telemetry pills
-        self.view_bar = tk.Frame(hdr, bd=0, highlightthickness=1)
-        self.view_btns = {}
-        for vk, vlbl in (('orbit', 'Orbit'), ('reel', 'Film Reel'), ('table', 'Table')):
-            b = tk.Label(self.view_bar, text=tr(vlbl), cursor='hand2', font='SunValleyCaptionFont',
-                         padx=round(10 * k), pady=round(3 * k))
-            b.pack(side='left', padx=1, pady=1)
-            b.bind('<Button-1>', lambda e, v_=vk: self.show_queue_view(v_))
-            b.key = vk; b.invoke = lambda v_=vk: self.show_queue_view(v_)
-            self.view_btns[vk] = b
-        self.view_bar.pack(side='left', padx=(14, 0))
+        # 3.49 Horizon: compact telemetry pills
         self.tele_bar = tk.Frame(hdr, bd=0, highlightthickness=0)
         self._tele_done = tk.Label(self.tele_bar, text='', font='SunValleyCaptionFont', padx=round(7 * k), pady=round(2 * k))
         self._tele_warn = tk.Label(self.tele_bar, text='', font='SunValleyCaptionFont', padx=round(7 * k), pady=round(2 * k))
@@ -1103,16 +1040,7 @@ class App(Root):
                             (self.check_btn, 'check', False), (self.narr_btn, 'narr', False), (self.more_btn, 'more', False)]
         tf = ttk.Frame(card); tf.pack(side='top', fill='both', expand=True, pady=(8, 8))
         self._queue_tf = tf
-        # 3.49 Horizon: 3 queue views share tf (Orbit default, Film Reel, Table); self.tree always exists and stays synced.
-        self.orbit_frame = tk.Frame(tf, highlightthickness=1, bd=0)
-        self.orbit_cv = tk.Canvas(self.orbit_frame, highlightthickness=0, bd=0, height=round(220 * k))
-        self.orbit_cv.pack(fill='both', expand=True)
-        self.orbit_cv.bind('<Configure>', lambda e: self._schedule_view_refresh())
-        self.orbit_cv.bind('<Button-1>', self._on_orbit_click)
-        self.orbit_cv.bind('<Double-1>', self._on_orbit_dclick)
-        self.orbit_cv.bind('<Button-3>', self._on_orbit_rclick)
-        self.orbit_cv.bind('<Motion>', self._on_orbit_motion)
-        self.orbit_cv.bind('<Leave>', lambda e: self._hide_orbit_tip())
+        # 3.52: the queue is the film reel; self.tree (never shown) is the data model: values, tags and the selection.
         self.reel_frame = tk.Frame(tf, highlightthickness=1, bd=0)
         self.reel_cv = tk.Canvas(self.reel_frame, highlightthickness=0, bd=0, height=round(220 * k))
         self._reel_sb = ttk.Scrollbar(self.reel_frame, orient='vertical', command=self.reel_cv.yview)
@@ -1123,6 +1051,9 @@ class App(Root):
         self.reel_cv.bind('<Double-1>', self._on_reel_dclick)
         self.reel_cv.bind('<Button-3>', self._on_reel_rclick)
         self.reel_cv.bind('<Motion>', self._on_reel_motion)
+        self.reel_cv.bind('<Delete>', lambda e: self.remove())
+        self.reel_cv.bind('<Up>', lambda e: self._step_selection(-1)); self.reel_cv.bind('<Down>', lambda e: self._step_selection(1))
+        self.reel_cv.bind('<Control-KeyPress>', self._on_reel_ctrl)
         def _reel_wheel(e):
             if self.reel_cv.yview() != (0.0, 1.0):
                 self.reel_cv.yview_scroll(int(-e.delta / 120) or (-1 if e.delta > 0 else 1), 'units')
@@ -1151,7 +1082,7 @@ class App(Root):
         self.tree.bind('<Leave>', lambda e: self._hide_tree_tip())
         self.tree.bind('<<TreeviewSelect>>', lambda e: (self._update_narr_btn(), self._schedule_view_refresh()))
         if HAS_DND:
-            for w in (self.dz, self.drop, self.tree, self.orbit_cv, self.reel_cv):
+            for w in (self.dz, self.drop, self.tree, self.reel_cv):
                 w.drop_target_register(DND_FILES); w.dnd_bind('<<Drop>>', self.on_drop)
         qp.bind('<Configure>', self._on_queue_resize)
 
@@ -1774,14 +1705,9 @@ class App(Root):
         self.pages[name].tkraise()
         self.page = name
         self.page_title.config(text=tr({'queue': 'Queue', 'settings': 'Settings', 'about': 'About'}[name]))
-        if hasattr(self, 'view_bar'):
-            if name == 'queue':
-                if not self.view_bar.winfo_manager():
-                    self.view_bar.pack(side='left', padx=(14, 0), after=self.page_title)
-                self._sync_tele_visibility()
-            else:
-                self.view_bar.pack_forget()
-                if hasattr(self, 'tele_bar'): self.tele_bar.pack_forget()
+        if hasattr(self, 'tele_bar'):
+            if name == 'queue': self._sync_tele_visibility()
+            else: self.tele_bar.pack_forget()
         self.side_colors()
 
     def toggle_sidebar(self):
@@ -1907,22 +1833,16 @@ class App(Root):
         return self.HORIZON_COLORS['dark' if self.theme == 'dark' else 'light']
 
     def _style_horizon_chrome(self):
-        if not hasattr(self, 'view_bar'): return
+        if not hasattr(self, 'tele_bar'): return
         c = self._hz()
         bg_hdr = LIGHT_BG if self.theme == 'light' else (str(ttk.Style(self).lookup('TFrame', 'background')) or c['bg'])
-        self.view_bar.config(background=c['surf'], highlightbackground=c['line'], highlightcolor=c['line'])
-        for vk, b in self.view_btns.items():
-            active = self.queue_view == vk
-            b.config(background=c['acc'] if active else c['surf'],
-                     foreground=c['acc_fg'] if active else c['muted'])
         if hasattr(self, 'tele_bar'):
             self.tele_bar.config(background=bg_hdr)
             self._tele_done.config(background=c['pill'], foreground=c['ok'])
             self._tele_warn.config(background=c['pill'], foreground=c['warn'])
             self._tele_queued.config(background=c['pill'], foreground=c['muted'])
-        for fr in (getattr(self, 'orbit_frame', None), getattr(self, 'reel_frame', None)):
-            if fr is not None: fr.config(background=c['line'], highlightbackground=c['line'], highlightcolor=c['line'])
-        if hasattr(self, 'orbit_cv'): self.orbit_cv.config(background=c['bg'])
+        fr = getattr(self, 'reel_frame', None)
+        if fr is not None: fr.config(background=c['line'], highlightbackground=c['line'], highlightcolor=c['line'])
         if hasattr(self, 'reel_cv'): self.reel_cv.config(background=c['bg'])
         if hasattr(self, '_hbar'): self._hbar.config(background=bg_hdr)
         self._update_telemetry()
@@ -1935,7 +1855,7 @@ class App(Root):
         w = width if width is not None else self.pages['queue'].winfo_width()
         show = w <= 0 or w >= round(780 * k)
         if show and not self.tele_bar.winfo_manager():
-            self.tele_bar.pack(side='left', padx=(12, 0), after=self.view_bar)
+            self.tele_bar.pack(side='left', padx=(12, 0), after=self.page_title)
         elif not show and self.tele_bar.winfo_manager():
             self.tele_bar.pack_forget()
 
@@ -1985,25 +1905,13 @@ class App(Root):
             fw = max(h, w * val / 100.0)
             cv.create_rectangle(0, 0, min(w, fw), h, fill=c['acc'], outline='')
 
-    def show_queue_view(self, view, save=True, manual=None):
-        """Switch Queue view between 'orbit' (default), 'reel' (35mm film strip), and 'table' (Treeview)."""
-        if view not in ('orbit', 'reel', 'table'): return
-        if not hasattr(self, 'orbit_frame'): return
-        self._hide_orbit_tip()
-        if manual is True or (manual is None and save):
-            self._view_manual = True
-        self.queue_view = view
-        for key, fr in (('orbit', self.orbit_frame), ('reel', self.reel_frame), ('table', self.tree_box)):
-            if key == view:
-                if not fr.winfo_manager(): fr.pack(fill='both', expand=True)
-            else:
-                fr.pack_forget()
+    def show_queue_view(self, view='reel', save=True, manual=None):
+        """3.52: there is one queue view (the film reel). Kept because settings, projects and tools used view names
+        ('orbit', 'table', 'reel'): every one of them shows the reel."""
+        if view not in ('orbit', 'reel', 'table') or not hasattr(self, 'reel_frame'): return
+        if not self.reel_frame.winfo_manager(): self.reel_frame.pack(fill='both', expand=True)
         self._style_horizon_chrome()
-        if view == 'table':
-            self._tree_w = 0
-            self.after_idle(self._fit_tree)
-        else:
-            self._render_active_view()
+        self._render_active_view()
         if save: self.save()
 
     def _schedule_view_refresh(self):
@@ -2019,9 +1927,7 @@ class App(Root):
         self._render_active_view()
 
     def _render_active_view(self):
-        if not hasattr(self, 'orbit_cv'): return
-        if self.queue_view == 'orbit': self._draw_orbit()
-        elif self.queue_view == 'reel': self._draw_reel()
+        if hasattr(self, 'reel_cv'): self._draw_reel()
 
     def _row_meta(self, f):
         """Collect synced display info for one queued path from Treeview + state dicts."""
@@ -2065,315 +1971,58 @@ class App(Root):
         """Film strips are always dark, so always use bright legible status colors on them."""
         return {'st_done': '#34d399', 'st_run': '#38bdf8', 'st_err': '#fb7185', 'st_warn': '#fbbf24'}.get(tag, '#94a3b8')
 
-    def _orbit_bg_image(self, w, h, cx, cy, core_r, ring_radii, pct, has_run):
-        """Cached anti-aliased Pillow background with accretion glow, rings, starfield, and progress arc."""
-        bucket = int(round(pct / 2.0)) * 2
-        key = (w, h, round(cx), round(cy), round(core_r), self.theme, bucket, bool(has_run))
-        hit = self._orbit_bg_cache.get(key)
-        if hit is not None: return hit
-        if len(self._orbit_bg_cache) > 6: self._orbit_bg_cache.clear()
-        try:
-            import base64, io, random
-            from PIL import Image, ImageDraw, ImageFilter
-            c = self._hz()
-            dark = self.theme == 'dark'
-            def rgb(hx, a=255):
-                hx = hx.lstrip('#')
-                return (int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16), a)
-            im = Image.new('RGBA', (w, h), rgb(c['bg']))
-            dr = ImageDraw.Draw(im)
-            # subtle starfield in dark mode (deterministic)
-            if dark:
-                rng = random.Random(42)
-                for _ in range(min(90, max(25, (w * h) // 7000))):
-                    sx = rng.randrange(0, w); sy = rng.randrange(0, h)
-                    sr = 1 if rng.random() > 0.2 else 2
-                    sa = rng.randint(28, 95)
-                    dr.ellipse((sx, sy, sx + sr, sy + sr), fill=(210, 222, 245, sa))
-            # elliptical orbit rings
-            for i, (rx, ry) in enumerate(ring_radii):
-                a_r = (68 if dark else 95) - i * 12
-                dr.ellipse((cx - rx, cy - ry, cx + rx, cy + ry), outline=rgb(c['line'], max(30, a_r)), width=1)
-            # glowing accretion halo around black hole
-            glow = Image.new('RGBA', (w, h), (0, 0, 0, 0))
-            gd = ImageDraw.Draw(glow)
-            hr = core_r * 1.62
-            gd.ellipse((cx - hr, cy - hr, cx + hr, cy + hr), fill=rgb(c['acc'], 75 if has_run else (48 if dark else 34)))
-            # tilted accretion disk streak
-            gd.ellipse((cx - core_r * 2.15, cy - core_r * 0.34, cx + core_r * 2.15, cy + core_r * 0.34),
-                       outline=rgb(c['acc'], 115 if dark else 80), width=max(3, round(core_r * 0.14)))
-            glow = glow.filter(ImageFilter.GaussianBlur(radius=max(6, core_r * 0.30)))
-            im.alpha_composite(glow)
-            # crisp inner accretion rim + black hole core
-            dr.ellipse((cx - core_r * 1.07, cy - core_r * 1.07, cx + core_r * 1.07, cy + core_r * 1.07),
-                       outline=rgb(c['acc'], 150 if dark else 140), width=max(2, round(core_r * 0.05)))
-            dr.ellipse((cx - core_r, cy - core_r, cx + core_r, cy + core_r),
-                       fill=rgb(c['core']), outline=rgb(c['ring']), width=1)
-            # circular progress arc
-            ar = core_r * 1.18
-            aw = max(3, round(core_r * 0.085))
-            dr.arc((cx - ar, cy - ar, cx + ar, cy + ar), start=0, end=360, fill=rgb(c['ring'], 180), width=aw)
-            if pct > 0.5:
-                dr.arc((cx - ar, cy - ar, cx + ar, cy + ar), start=-90, end=-90 + 360 * min(100.0, pct) / 100.0,
-                       fill=rgb(c['acc']), width=aw)
-            buf = io.BytesIO(); im.save(buf, 'PNG')
-            img = tk.PhotoImage(master=self, data=base64.b64encode(buf.getvalue()).decode('ascii'), format='png')
-            self._orbit_bg_cache[key] = img
-            return img
-        except Exception:
-            log.exception('orbit bg'); return None
-
-    def _draw_orbit(self):
-        cv = getattr(self, 'orbit_cv', None)
-        if cv is None or not cv.winfo_exists(): return
-        w = cv.winfo_width(); h = cv.winfo_height()
-        if w < 60 or h < 60: return
-        k = self.winfo_fpixels('1i') / 96
-        c = self._hz()
-        cv.delete('all')
-        self._orbit_hits = []
-        items = [m for f in self.files if (m := self._row_meta(f)) is not None]
-        sel_path = self._selected_path()
-        has_insp = bool(sel_path and any(m['path'] == sel_path for m in items))
-        insp_h = round(56 * k) if has_insp else 0
-        area_h = max(h - insp_h - round(10 * k), round(120 * k))
-        cx = w / 2.0
-        cy = area_h / 2.0
-        min_dim = min(w, area_h)
-        core_r = max(round(36 * k), min(round(62 * k), min_dim * 0.16))
-        max_rx = max(core_r * 1.9, w * 0.43)
-        max_ry = max(core_r * 1.65, area_h * 0.39)
-        n = len(items)
-        if n == 0:
-            ring_radii = [(min(max_rx * 0.72, core_r * 2.15), min(max_ry * 0.72, core_r * 1.8)),
-                          (max_rx * 0.96, max_ry * 0.95)]
-        elif n <= 5:
-            ring_radii = [(max_rx * 0.80, max_ry * 0.78)]
-        elif n <= 12:
-            ring_radii = [(max_rx * 0.68, max_ry * 0.72), (max_rx * 0.94, max_ry * 0.92)]
-        else:
-            ring_radii = [(max_rx * 0.56, max_ry * 0.58), (max_rx * 0.77, max_ry * 0.76), (max_rx * 0.96, max_ry * 0.94)]
-        try: val = max(0.0, min(100.0, float(self.bar['value'] or 0.0)))
-        except Exception: val = 0.0
-        done_n = sum(1 for m in items if m['tag'] == 'st_done')
-        run_item = next((m for m in items if m['tag'] == 'st_run'), None)
-        pct = val if run_item or val > 0 else (100.0 * done_n / n if n else 0.0)
-        bg_img = self._orbit_bg_image(w, h, cx, cy, core_r, ring_radii, pct, run_item is not None)
-        if bg_img is not None:
-            cv.create_image(0, 0, image=bg_img, anchor='nw'); cv._bg_ref = bg_img
-        else:
-            cv.create_rectangle(0, 0, w, h, fill=c['bg'], outline='')
-            for rx, ry in ring_radii:
-                cv.create_oval(cx - rx, cy - ry, cx + rx, cy + ry, outline=c['line'], width=1)
-            cv.create_oval(cx - core_r, cy - core_r, cx + core_r, cy + core_r, fill=c['core'], outline=c['acc'], width=2)
-        # center core text
-        if n == 0:
-            cv.create_text(cx, cy - round(5 * k), text='0', fill='#f8fafc', font=('Segoe UI Semibold', 16))
-            cv.create_text(cx, cy + round(14 * k), text=tr('ready').upper(), fill='#94a3b8', font=('Segoe UI Semibold', 7))
-            cv.create_text(cx, min(h - round(36 * k), cy + ring_radii[0][1] + round(22 * k)),
-                           text=tr('Drop scenes into orbit (Ctrl+O)'), fill=c['muted'], font='SunValleyBodyFont')
-            # subtle clickable Add pill
-            bw = round(112 * k); bh = round(26 * k)
-            bx0 = cx - bw / 2; by0 = min(h - bh - round(6 * k), cy + ring_radii[0][1] + round(36 * k))
-            cv.create_rectangle(bx0, by0, bx0 + bw, by0 + bh, fill=c['acc'], outline='')
-            cv.create_text(cx, by0 + bh / 2, text='+ ' + tr('Add...'), fill=c['acc_fg'], font=('Segoe UI Semibold', 9))
-            self._orbit_hits.append(('add', None, (bx0, by0, bx0 + bw, by0 + bh)))
-            return
-        import math
-        labels = orbit_labels([m['name'] for m in items], max_line=17 if w >= round(780 * k) else 12)
-        lbl_by_path = {m['path']: lb for m, lb in zip(items, labels)}
-        if run_item:
-            core_lbl = lbl_by_path.get(run_item['path'], self._short_name(run_item['name'], 12)).replace('\n', ' ')
-            if len(core_lbl) > 13: core_lbl = core_lbl[:12] + '…'
-            cv.create_text(cx, cy - round(8 * k), text=f'{pct:.0f}%', fill='#f8fafc', font=('Segoe UI Semibold', 15))
-            cv.create_text(cx, cy + round(13 * k), text=core_lbl, fill=c['acc'], font=('Segoe UI', 8))
-        elif done_n == n and n > 0:
-            cv.create_text(cx, cy - round(8 * k), text='100%', fill=c['ok'], font=('Segoe UI Semibold', 14))
-            cv.create_text(cx, cy + round(13 * k), text=tr('{0} done', done_n), fill='#cbd5e1', font=('Segoe UI', 8))
-        else:
-            cv.create_text(cx, cy - round(8 * k), text=f'{done_n}/{n}' if done_n else str(n), fill='#f8fafc', font=('Segoe UI Semibold', 15))
-            cv.create_text(cx, cy + round(13 * k), text=tr('Scenes') if n != 1 else tr('ready'), fill='#94a3b8', font=('Segoe UI', 8))
-        # distribute planets evenly across rings
-        rings_items = [[] for _ in ring_radii]
-        if len(ring_radii) == 1:
-            rings_items[0] = items
-        elif len(ring_radii) == 2:
-            split = 4 if n >= 9 else max(3, min(5, n // 2))
-            rings_items[0] = items[:split]; rings_items[1] = items[split:]
-        else:
-            rings_items[0] = items[:4]; rings_items[1] = items[4:11]; rings_items[2] = items[11:]
-        pr_base = max(round(12 * k), min(round(16 * k), round(min_dim * 0.042)))
-        sel_meta = None
-        for ri, rlist in enumerate(rings_items):
-            if not rlist: continue
-            rx, ry = ring_radii[ri]
-            for j, m in enumerate(rlist):
-                ang = -math.pi / 2 + (2 * math.pi * j / len(rlist)) + (0.52 if ri == 1 else ri * 0.42)
-                px = cx + math.cos(ang) * rx
-                py = cy + math.sin(ang) * ry
-                col = self._tag_color(m['tag'])
-                is_sel = (m['path'] == sel_path)
-                is_short = '9:16' in m['fmt']
-                if is_sel: sel_meta = m
-                pr = pr_base + (round(3 * k) if is_sel or m['tag'] == 'st_run' else 0)
-                if is_sel:
-                    dx = px - cx; dy = py - cy; dist = math.hypot(dx, dy) or 1.0
-                    ux, uy = dx / dist, dy / dist
-                    t0 = core_r * 1.24; t1 = max(t0, dist - pr - round(6 * k))
-                    if t1 > t0:
-                        cv.create_line(cx + ux * t0, cy + uy * t0, cx + ux * t1, cy + uy * t1,
-                                       fill=c['acc'], width=1, dash=(3, 3))
-                    cv.create_oval(px - pr - round(5 * k), py - pr - round(5 * k),
-                                   px + pr + round(5 * k), py + pr + round(5 * k), outline=c['acc'], width=2)
-                elif m['tag'] == 'st_run':
-                    cv.create_oval(px - pr - round(5 * k), py - pr - round(5 * k),
-                                   px + pr + round(5 * k), py + pr + round(5 * k), outline=c['info'], width=2)
-                # planet orb
-                cv.create_oval(px - pr, py - pr, px + pr, py + pr, fill=col, outline=c['bg'], width=2)
-                # inner status glyph
-                glyph = '✓' if m['tag'] == 'st_done' else ('!' if m['tag'] == 'st_err' else '▶')
-                cv.create_text(px, py, text=glyph, fill='#0b0c10' if self.theme == 'dark' else '#ffffff',
-                               font=('Segoe UI Semibold', 9))
-                # clear 9:16 badge on EVERY Short planet (Done, Error, Queued, Rendering)
-                if is_short:
-                    bw_s = round(26 * k); bh_s = round(12 * k)
-                    bx0 = px - pr - round(4 * k); by0 = py - pr - round(4 * k)
-                    cv.create_rectangle(bx0, by0, bx0 + bw_s, by0 + bh_s,
-                                        fill='#1e1b4b' if self.theme == 'dark' else '#312e81',
-                                        outline='#818cf8' if self.theme == 'dark' else '#4f46e5', width=1)
-                    cv.create_text(bx0 + bw_s / 2, by0 + bh_s / 2, text='9:16', fill='#e0e7ff',
-                                   font=('Segoe UI Bold', 6))
-                # warning badge corner
-                if m['warnings']:
-                    wx = px + pr * 0.8; wy = py - pr * 0.8; wr = round(7 * k)
-                    cv.create_oval(wx - wr, wy - wr, wx + wr, wy + wr, fill=c['warn'], outline=c['bg'], width=1)
-                    cv.create_text(wx, wy, text='!', fill='#0b0c10', font=('Segoe UI Bold', 7))
-                    self._orbit_hits.append(('warn', m['path'], (wx - wr - 3, wy - wr - 3, wx + wr + 3, wy + wr + 3)))
-                # distinctive 1- or 2-line label (above top planets, below bottom planets)
-                lbl = lbl_by_path.get(m['path'], self._short_name(m['name'], 16))
-                two_lines = '\n' in lbl
-                off_y = pr + round((16 if two_lines else 10) * k)
-                if py < cy - core_r * 0.45:
-                    extra_s = round(6 * k) if is_short else 0
-                    ly = max(round((14 if two_lines else 9) * k), py - off_y - extra_s)
-                else:
-                    ly = py + off_y
-                    if ly > area_h - round((14 if two_lines else 8) * k): ly = max(round(12 * k), py - off_y)
-                lx = max(round(56 * k), min(w - round(56 * k), px))
-                cv.create_text(lx, ly, text=lbl, justify='center', fill=c['fg'] if is_sel else c['muted'],
-                               font=('Segoe UI Semibold' if is_sel else 'Segoe UI', 8))
-                self._orbit_hits.append(('planet', m['path'], (px - pr - 6, py - pr - 6, px + pr + 6, py + pr + 6)))
-        # subtle bottom hint when nothing selected
-        if not sel_meta:
-            cv.create_text(cx, h - round(12 * k), text=tr('Click a planet to inspect · Double-click to preview'),
-                           fill=c['muted'], font=('Segoe UI', 8))
-            return
-        # bottom floating Inspector card for selected planet
-        pad = round(10 * k)
-        iy0 = h - insp_h + round(2 * k); iy1 = h - round(6 * k)
-        ix0 = pad; ix1 = w - pad
-        cv.create_rectangle(ix0, iy0, ix1, iy1, fill=c['surf'], outline=c['line'], width=1)
-        col = self._tag_color(sel_meta['tag'])
-        cv.create_rectangle(ix0, iy0, ix0 + round(4 * k), iy1, fill=col, outline='')
-        mid_y = (iy0 + iy1) / 2
-        tx = ix0 + round(14 * k)
-        cv.create_text(tx, mid_y - round(8 * k), text=sel_meta['name'], anchor='w', fill=c['fg'], font=('Segoe UI Semibold', 9))
-        sub = '  ·  '.join(x for x in (sel_meta['fmt'], sel_meta['dur'], sel_meta['time'], sel_meta['folder'], sel_meta['audio']) if x and x != '—')
-        cv.create_text(tx, mid_y + round(9 * k), text=sub, anchor='w', fill=c['muted'], font=('Segoe UI', 8))
-        # right-side badges on inspector (warning / episode / status)
-        rx = ix1 - round(10 * k)
-        def badge(text, fg, bg, hit_kind=None):
-            nonlocal rx
-            bw = max(round(56 * k), round((len(text) * 6.8 + 18) * k))
-            bh = round(22 * k)
-            bx0 = rx - bw; by0 = mid_y - bh / 2
-            cv.create_rectangle(bx0, by0, rx, by0 + bh, fill=bg, outline=fg, width=1)
-            cv.create_text((bx0 + rx) / 2, mid_y, text=text, fill=fg, font=('Segoe UI Semibold', 8))
-            if hit_kind:
-                self._orbit_hits.append((hit_kind, sel_meta['path'], (bx0, by0, rx, by0 + bh)))
-            rx = bx0 - round(6 * k)
-        st_lbl = sel_meta['status'] or tr('Queued')
-        badge(st_lbl[:22], col, c['surf2'])
-        if sel_meta['ep']:
-            ep_txt = tr('Complete') if sel_meta['ep']['complete'] else tr('Missing ({0})', len(sel_meta['ep']['missing']))
-            ep_fg = c['ok'] if sel_meta['ep']['complete'] else c['warn']
-            badge(ep_txt, ep_fg, c['surf2'], 'episode' if sel_meta['ep']['missing'] else None)
-        if sel_meta['warnings']:
-            badge(f'{WARN_MARK} {len(sel_meta["warnings"])}', c['warn'], c['surf2'], 'warn')
-
     def _hit_test(self, hits, x, y):
         for kind, path, (x0, y0, x1, y1) in reversed(hits):
             if x0 <= x <= x1 and y0 <= y <= y1:
                 return kind, path
         return None, None
 
-    def _select_path(self, f):
+    def _select_path(self, f, add=False, span=False):
+        """Select a queue row from the reel. add = Ctrl+click (toggle), span = Shift+click (from the last clicked one)."""
         iid = self.rows.get(f)
-        if iid and self.tree.exists(iid):
-            self.tree.selection_set(iid); self.tree.focus(iid); self._update_narr_btn()
-            self._render_active_view()
-
-    def _show_orbit_tip(self, f, x_root, y_root):
-        """3.50: floating tooltip showing full filename, format, and status when hovering an Orbit planet."""
-        m = self._row_meta(f)
-        if not m: self._hide_orbit_tip(); return
-        tw = getattr(self, '_orbit_tip', None)
-        if tw is not None and self._orbit_hover_path == f and tw.winfo_exists():
-            tw.wm_geometry(f'+{x_root + 14}+{y_root + 16}')
-            return
-        self._hide_orbit_tip()
-        dark = self.theme == 'dark'
-        c = self._hz()
-        tw = tk.Toplevel(self); tw.wm_overrideredirect(True)
-        try: tw.wm_attributes('-topmost', True)
-        except Exception: pass
-        fr = tk.Frame(tw, background=c['surf2'], highlightbackground=c['line'], highlightthickness=1, padx=9, pady=6)
-        fr.pack()
-        tk.Label(fr, text=m['name'], background=c['surf2'], foreground='#f8fafc' if dark else '#111827',
-                 font=('Segoe UI Semibold', 9), anchor='w').pack(anchor='w')
-        sub = '  ·  '.join(x for x in (m['status'] or tr('Queued'), m['fmt'],
-                                      f"{WARN_MARK} {len(m['warnings'])}" if m['warnings'] else '') if x)
-        tk.Label(fr, text=sub, background=c['surf2'], foreground=self._tag_color(m['tag']),
-                 font=('Segoe UI', 8), anchor='w').pack(anchor='w')
-        tw.wm_geometry(f'+{x_root + 14}+{y_root + 16}')
-        self._orbit_tip = tw; self._orbit_hover_path = f
-
-    def _hide_orbit_tip(self):
-        tw = getattr(self, '_orbit_tip', None)
-        self._orbit_tip = None; self._orbit_hover_path = None
-        if tw is not None:
-            try: tw.destroy()
-            except Exception: pass
-
-    def _on_orbit_click(self, e):
-        self._hide_orbit_tip()
-        kind, f = self._hit_test(self._orbit_hits, e.x, e.y)
-        if kind == 'add': self.add(); return
-        if kind == 'warn' and f: self._select_path(f); self.show_row_warnings(f); return
-        if kind == 'episode' and f:
-            self._select_path(f); ep = episode_check(f)
-            if ep and ep['missing']: self.show_episode_missing(f, ep)
-            return
-        if kind == 'planet' and f: self._select_path(f); return
-        if not self.files: self.add()
-
-    def _on_orbit_dclick(self, e):
-        self._hide_orbit_tip()
-        kind, f = self._hit_test(self._orbit_hits, e.x, e.y)
-        if kind == 'planet' and f: self._select_path(f); self.preview()
-
-    def _on_orbit_rclick(self, e):
-        self._hide_orbit_tip()
-        kind, f = self._hit_test(self._orbit_hits, e.x, e.y)
-        if f: self._select_path(f); self._open_row_menu(f, e.x_root, e.y_root)
-
-    def _on_orbit_motion(self, e):
-        kind, f = self._hit_test(self._orbit_hits, e.x, e.y)
-        self.orbit_cv.config(cursor='hand2' if kind else ('hand2' if not self.files else ''))
-        if kind in ('planet', 'warn') and f:
-            self._show_orbit_tip(f, e.x_root, e.y_root)
+        if not iid or not self.tree.exists(iid): return
+        anchor = self.tree.focus()
+        order = [self.rows[p] for p in self.files if p in self.rows]
+        if span and anchor in order:
+            a, b = sorted((order.index(anchor), order.index(iid)))
+            self.tree.selection_set(order[a:b + 1])      # the anchor stays, so the range can be changed
+        elif add:
+            if iid in self.tree.selection(): self.tree.selection_remove(iid)
+            else: self.tree.selection_add(iid)
+            self.tree.focus(iid)
         else:
-            self._hide_orbit_tip()
+            self.tree.selection_set(iid); self.tree.focus(iid)
+        self._update_narr_btn()
+        self._render_active_view()
+
+    def _step_selection(self, step):
+        """Up / Down in the reel: select the previous / next scene and scroll it into view."""
+        files = [p for p in self.files if p in self.rows]
+        if not files: return 'break'
+        cur = self.tree.focus()
+        i = next((n for n, p in enumerate(files) if self.rows[p] == cur), -1 if step > 0 else len(files))
+        i = max(0, min(len(files) - 1, i + step))
+        self._select_path(files[i])
+        box = next((b for k_, p, b in self._reel_hits if k_ == 'card' and p == files[i]), None)
+        total = float((self.reel_cv.cget('scrollregion') or '0 0 0 1').split()[-1]) or 1.0
+        if box:
+            top, view = self.reel_cv.canvasy(0), self.reel_cv.winfo_height()
+            if box[1] < top: self.reel_cv.yview_moveto(max(0.0, box[1] - 8) / total)
+            elif box[3] > top + view: self.reel_cv.yview_moveto(max(0.0, box[3] - view + 8) / total)
+        return 'break'
+
+    def _on_reel_ctrl(self, e):
+        if (e.keysym or '').lower() == 'a' or getattr(e, 'keycode', 0) == 65:   # keycode: any keyboard layout
+            self.tree.selection_set([self.rows[p] for p in self.files if p in self.rows])
+            self._update_narr_btn(); self._render_active_view()
+            return 'break'
+
+    def _fit_name(self, text, font, room):
+        """The name cut in the middle (the end, e.g. '-short.html [voice]', stays) so it fits `room` pixels."""
+        if font.measure(text) <= room: return text
+        n = len(text)
+        while n > 8 and font.measure(middle_truncate(text, n)) > room: n -= 1
+        return middle_truncate(text, n)
 
     def _reel_thumb_photo(self, scene_path, vertical, tw, th):
         """Load, center-crop, and cache the episode's v1 thumbnail PhotoImage for Film Reel, or None."""
@@ -2409,36 +2058,39 @@ class App(Root):
         items = [m for f in self.files if (m := self._row_meta(f)) is not None]
         if not items:
             cv.configure(scrollregion=(0, 0, w, h))
-            cv.create_text(w / 2, h / 2 - round(10 * k), text=tr('Drop scenes into orbit (Ctrl+O)'),
+            cv.create_text(w / 2, h / 2 - round(10 * k), text=tr('Drop scenes here (Ctrl+O)'),
                            fill=c['muted'], font='SunValleyBodyFont')
             return
-        pad = round(10 * k)
-        gap = round(10 * k)
-        spr_h = round(12 * k)
-        card_h = round(84 * k)
+        pad = round(8 * k)
+        gap = round(6 * k)
+        spr_h = round(9 * k)
+        card_h = round(60 * k)   # compact: a 10-file batch mostly fits without scrolling
         y = pad
-        sel_path = self._selected_path()
+        selected = set(self.tree.selection())
+        import tkinter.font as tkfont
+        name_font = tkfont.Font(root=self, family='Segoe UI Semibold', size=10)
+        badge_font = tkfont.Font(root=self, family='Segoe UI Semibold', size=8)
         try: val = max(0.0, min(100.0, float(self.bar['value'] or 0.0)))
         except Exception: val = 0.0
         for m in items:
             x0, x1 = pad, max(pad + round(220 * k), w - pad)
             y0, y1 = y, y + card_h
-            is_sel = (m['path'] == sel_path)
+            is_sel = m['iid'] in selected
             col = self._reel_tag_color(m['tag'])
             # outer 35mm film body
             cv.create_rectangle(x0, y0, x1, y1, fill=c['reel'],
                                 outline=c['acc'] if is_sel else c['line'], width=2 if is_sel else 1)
             # top & bottom sprocket holes
-            sw = round(12 * k); sh = round(6 * k); step = round(24 * k)
+            sw = round(10 * k); sh = round(4 * k); step = round(20 * k)
             sx = x0 + round(10 * k)
             while sx + sw < x1 - round(6 * k):
-                cv.create_rectangle(sx, y0 + round(3 * k), sx + sw, y0 + round(3 * k) + sh, fill=c['sprocket'], outline='')
-                cv.create_rectangle(sx, y1 - round(3 * k) - sh, sx + sw, y1 - round(3 * k), fill=c['sprocket'], outline='')
+                cv.create_rectangle(sx, y0 + round(2 * k), sx + sw, y0 + round(2 * k) + sh, fill=c['sprocket'], outline='')
+                cv.create_rectangle(sx, y1 - round(2 * k) - sh, sx + sw, y1 - round(2 * k), fill=c['sprocket'], outline='')
                 sx += step
             # left episode thumbnail (if v1 jpg exists), else colored channel/format block
             by0 = y0 + spr_h; by1 = y1 - spr_h
-            tw = round(92 * k); th = max(1, (by1 - by0) - round(8 * k))
-            tx0 = x0 + round(10 * k); tx1 = tx0 + tw; ty0 = by0 + round(4 * k); ty1 = by1 - round(4 * k)
+            tw = round(70 * k); th = max(1, (by1 - by0) - round(2 * k))
+            tx0 = x0 + round(10 * k); tx1 = tx0 + tw; ty0 = by0 + round(1 * k); ty1 = by1 - round(1 * k)
             is_short = '9:16' in m['fmt']
             fmt_short = '9:16' if is_short else '16:9'
             thumb_img = self._reel_thumb_photo(m['path'], is_short, tw, th)
@@ -2456,45 +2108,50 @@ class App(Root):
             else:
                 ch_col = self._channel_accent(m['folder'])
                 cv.create_rectangle(tx0, ty0, tx1, ty1, fill=ch_col, outline='')
-                cv.create_text((tx0 + tx1) / 2, (by0 + by1) / 2 - round(6 * k), text=fmt_short, fill='#ffffff', font=('Segoe UI Semibold', 10))
-                cv.create_text((tx0 + tx1) / 2, (by0 + by1) / 2 + round(10 * k), text=self._short_channel(m['folder']),
-                               fill='#e2e8f0', font=('Segoe UI', 7))
-            # text details
+                cv.create_text((tx0 + tx1) / 2, (by0 + by1) / 2, text=fmt_short, fill='#ffffff', font=('Segoe UI Semibold', 9))
             lx = tx1 + round(12 * k)
             mid_y = (by0 + by1) / 2
-            cv.create_text(lx, mid_y - round(10 * k), text=m['name'], anchor='w', fill='#f8fafc', font=('Segoe UI Semibold', 10))
-            meta = '  ·  '.join(x for x in (m['dur'], m['time'], m['audio']) if x and x != '—')
-            cv.create_text(lx, mid_y + round(10 * k), text=meta, anchor='w', fill='#94a3b8', font=('Segoe UI', 8))
-            # right-side badges (bright colors for dark film strip in both themes)
+            # right-side badges first, so the name knows how much room is left (bright colors: the strip is always dark)
             rx = x1 - round(12 * k)
-            def rbadge(text, fg, hit_kind=None):
+            def rbadge(text, fg, hit_kind=None, always=False):
                 nonlocal rx
-                bw = max(round(52 * k), round((len(text) * 6.8 + 16) * k))
-                bh = round(22 * k)
+                bw = max(round(46 * k), badge_font.measure(text) + round(14 * k))
+                bh = round(20 * k)
                 bx0 = rx - bw; ry0 = mid_y - bh / 2
-                if bx0 > lx + round(120 * k):
-                    cv.create_rectangle(bx0, ry0, rx, ry0 + bh, fill='#1b1f2a', outline=fg, width=1)
-                    cv.create_text((bx0 + rx) / 2, mid_y, text=text, fill=fg, font=('Segoe UI Semibold', 8))
-                    if hit_kind:
-                        self._reel_hits.append((hit_kind, m['path'], (bx0, ry0, rx, ry0 + bh)))
+                if not always and bx0 < lx + round(130 * k): return   # narrow window: the status stays, extras give way
+                cv.create_rectangle(bx0, ry0, rx, ry0 + bh, fill='#1b1f2a', outline=fg, width=1)
+                cv.create_text((bx0 + rx) / 2, mid_y, text=text, fill=fg, font=badge_font)
+                if hit_kind: self._reel_hits.append((hit_kind, m['path'], (bx0, ry0, rx, ry0 + bh)))
                 rx = bx0 - round(6 * k)
-            rbadge((m['status'] or tr('Queued'))[:20], col)
+            self._reel_hits.append(('card', m['path'], (x0, y0, x1, y1)))   # first: the badges above it win the click
+            status = m['status'] or tr('Queued')
+            rbadge(status, col, 'warn' if m['warnings'] else None, always=True)
             if m['ep']:
                 ep_txt = tr('Complete') if m['ep']['complete'] else tr('Missing ({0})', len(m['ep']['missing']))
                 rbadge(ep_txt, '#34d399' if m['ep']['complete'] else '#fbbf24', 'episode' if m['ep']['missing'] else None)
             if m['warnings']:
                 rbadge(f'{WARN_MARK} {len(m["warnings"])}', '#fbbf24', 'warn')
+            room = max(round(60 * k), rx - lx - round(8 * k))
+            cv.create_text(lx, mid_y - round(9 * k), text=self._fit_name(m['name'], name_font, room), anchor='w', fill='#f8fafc',
+                           font=name_font, tags=('rname',))
+            meta = '  ·  '.join(x for x in (m['folder'], m['dur'], m['time'], m['audio']) if x and x != '—')
+            cv.create_text(lx, mid_y + round(9 * k), text=meta, anchor='w', fill='#94a3b8', font=('Segoe UI', 8), width=0,
+                           tags=('rmeta',))
             # orange progress beam on actively rendering strip
             if m['tag'] == 'st_run':
                 pw = max(round(12 * k), (x1 - x0) * (val / 100.0 if val > 0 else 0.15))
                 cv.create_rectangle(x0, y1 - round(3 * k), x0 + pw, y1, fill=c['acc'], outline='')
-            self._reel_hits.append(('card', m['path'], (x0, y0, x1, y1)))
             y += card_h + gap
+        cv._fonts = (name_font, badge_font)   # keep the Tk fonts alive while their text is on screen
         cv.configure(scrollregion=(0, 0, w, max(h, y)))
 
     def _on_reel_click(self, e):
         x, y = self.reel_cv.canvasx(e.x), self.reel_cv.canvasy(e.y)
         kind, f = self._hit_test(self._reel_hits, x, y)
+        self.reel_cv.focus_set()   # Delete / arrows / Ctrl+A work here
+        state = getattr(e, 'state', 0) if isinstance(getattr(e, 'state', 0), int) else 0
+        if kind == 'card' and f and state & 0x0005:
+            self._select_path(f, add=bool(state & 0x0004), span=bool(state & 0x0001)); return
         if kind == 'warn' and f: self._select_path(f); self.show_row_warnings(f); return
         if kind == 'episode' and f:
             self._select_path(f); ep = episode_check(f)
@@ -2510,7 +2167,10 @@ class App(Root):
     def _on_reel_rclick(self, e):
         x, y = self.reel_cv.canvasx(e.x), self.reel_cv.canvasy(e.y)
         kind, f = self._hit_test(self._reel_hits, x, y)
-        if f: self._select_path(f); self._open_row_menu(f, e.x_root, e.y_root)
+        if not f: return
+        self.reel_cv.focus_set()
+        if self.rows.get(f) not in self.tree.selection(): self._select_path(f)   # keep a multi-selection
+        self._open_row_menu(f, e.x_root, e.y_root)
 
     def _on_reel_motion(self, e):
         x, y = self.reel_cv.canvasx(e.x), self.reel_cv.canvasy(e.y)
@@ -3215,10 +2875,6 @@ class App(Root):
                 w = self._audio(f)['warn']
                 if w: self.status.config(text=w)
             self.update_eta()
-            if (len(self.files) > ORBIT_TABLE_THRESHOLD and getattr(self, 'queue_view', 'orbit') != 'table'
-                    and not getattr(self, '_view_manual', False) and not getattr(self, '_auto_table_done', False)):
-                self._auto_table_done = True
-                self.show_queue_view('table', save=False, manual=False)
     def _auto_narration(self, f):
         """<scene>.wav + <scene>.words.json next to the scene -> attach them (style pop) and say so on the status line."""
         if f in self.embedded: return
@@ -3340,7 +2996,6 @@ class App(Root):
                 if self.state.get(f) == 'running': kept = True; continue
                 self.files.remove(f); self.state.pop(f, None); self.narr.pop(f, None); self.row_warnings.pop(f, None); self.embedded.discard(f); self.tree.delete(self.rows.pop(f))
         self.update_eta()
-        if len(self.files) <= ORBIT_TABLE_THRESHOLD: self._auto_table_done = False
         self._schedule_view_refresh()
         if kept: self.status.config(text=tr("The file that is rendering can't be removed. Press Cancel to stop it."))
         return kept
@@ -3395,11 +3050,11 @@ class App(Root):
         save_cfg({'out': self.out_dir.get(), 'preset': self.preset.get(), 'open': self.open_when_done.get(), 'format': self.fmt.get(),
                   'skip_done': self.skip_done.get(), 'notify': self.notify.get(),
                   'folder': self.folder_choice.get(), 'folders': self.folders,
-                  'assistant_open': self.ai_open, 'assistant_dir': self.ai_dir_choice, 'sidebar': getattr(self, 'side_open', True), 'queue_view': getattr(self, 'queue_view', 'orbit'), 'ai': getattr(self, 'cfg_ai', {}),
+                  'assistant_open': self.ai_open, 'assistant_dir': self.ai_dir_choice, 'sidebar': getattr(self, 'side_open', True), 'queue_view': getattr(self, 'queue_view', 'reel'), 'ai': getattr(self, 'cfg_ai', {}),
                   'language': getattr(self, 'lang_choice', 'auto'), 'update_seen': getattr(self, 'update_seen', None), 'cloud_upload': getattr(self, 'cloud_up', ''),
                   'capture': self.capture.get(), 'blender_engine': self.bl_engine.get(), 'sound': self.snd.get(), 'sound_file': self.snd_file.get(), **({'theme': self.theme_choice} if self.theme_choice else {})})
     def on_close(self):
-        self._hide_orbit_tip(); self._hide_tree_tip()
+        self._hide_tree_tip()
         self.do_cancel(); self.save()
         if self.ai: self.ai.close()   # ends the assistant's claude process (and a render it started)
         for i in (self._poll_id, getattr(self, '_clients_id', None), getattr(self, '_view_refresh_id', None)):

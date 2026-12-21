@@ -435,5 +435,6 @@
   "ready": "bereit",
   "{0} active": "{0} aktiv",
   "{0} done": "{0} fertig",
-  "{0} queued": "{0} in Warteschlange"
+  "{0} queued": "{0} in Warteschlange",
+  "Drop scenes here (Ctrl+O)": "Szenen hier ablegen (Ctrl+O)"
 }

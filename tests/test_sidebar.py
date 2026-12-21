@@ -253,13 +253,8 @@ try:
     check('S13 widening back shows the sidebar again automatically',
           bool(w.side.winfo_manager()) if wide_w >= w._side_need else True,
           f'w={w.winfo_width()}, need={w._side_need}, side={w.side.winfo_manager()!r}')
-    # Queue reflow at narrow width (near minsize): Treeview columns shrink to fit, buttons/Options/checks wrap
-    w.show_queue_view('table', save=False); w.geometry(f'{mw + 30}x{max(mh + 40, 1020)}+0+0'); w.update()
-    cols = ('name', 'status', 'dur', 'audio', 'fmt', 'time', 'folder', 'episode')
-    col_sum = sum(w.tree.column(c, 'width') for c in cols)
-    check('S13 Treeview columns stretch and shrink to fit narrow window',
-          bool(w.tree.column('name', 'stretch')) and col_sum <= w.tree.winfo_width() + 8,
-          f'col_sum={col_sum}, tree_w={w.tree.winfo_width()}')
+    # Queue at narrow width (near minsize): the film reel stays, buttons/Options/checks wrap
+    w.geometry(f'{mw + 30}x{max(mh + 40, 1020)}+0+0'); w.update()
     check('S13 narrow Queue wraps buttons and Options (action buttons fit or wrap)',
           w._bt_cols == 3 and w._opt_cols == 1 and w._act_frame.winfo_reqwidth() <= w.winfo_width(),
           (w._bt_cols, w._opt_cols, w._act_cols, w._act_frame.winfo_reqwidth(), w.winfo_width()))
@@ -287,7 +282,7 @@ try:
           and str(w.open_log_btn).startswith(str(w.set_sections['general'])))
     # S15 (3.45) non-blocking warnings after a queue run: no popup, warning sign in Status column, click / right-click shows them,
     # count in status bar, real render failures keep their error dialog
-    w.show_page('queue'); w.show_queue_view('table', save=False); w.update()
+    w.show_page('queue'); w.update()
     f_warn = os.path.normpath(os.path.join(TMP, 'warn_scene.html'))
     f_ok = os.path.normpath(os.path.join(TMP, 'ok_scene.html'))
     open(f_warn, 'w', encoding='utf-8').write('<canvas id=c></canvas>')
@@ -361,90 +356,54 @@ try:
     w.tree.selection_set(w.rows[f_warn]); w.remove()
     check('S15 removing a row clears its stored warnings', f_warn not in w.row_warnings)
     w.tree.selection_set(w.rows[f_ok]); w.remove()
-    # S16 (3.49) Seekframe Horizon: Orbit default, switch to Film Reel and Table, save queue_view, click planet/reel selects row
-    w.show_queue_view('orbit', save=False); w.update()
-    f_h1 = os.path.normpath(os.path.join(TMP, 'horizon_a.html'))
-    f_h2 = os.path.normpath(os.path.join(TMP, 'horizon_b.html'))
-    open(f_h1, 'w', encoding='utf-8').write('<canvas id=c></canvas>')
-    open(f_h2, 'w', encoding='utf-8').write('<canvas id=c></canvas>')
-    w._add(f_h1); w._add(f_h2)
-    w.row_warnings[f_h1] = ['horizon_a.html: sample warning']
-    w.set_row(f_h1, 'Done · QC WARN', '0:12'); w.set_row(f_h2, 'Queued')
-    w.update()
-    check('S16 Orbit view is active with glowing canvas and planets',
-          w.queue_view == 'orbit' and bool(w.orbit_frame.winfo_manager())
-          and not w.reel_frame.winfo_manager() and not w.tree_box.winfo_manager()
-          and any(k == 'planet' for k, _, _ in w._orbit_hits),
-          (w.queue_view, w._orbit_hits[:4]))
-    # clicking a planet selects the corresponding row in self.tree
-    p_hit = next((p, b) for k, p, b in w._orbit_hits if k == 'planet' and p == f_h1)
-    class _HEv: pass
-    ev = _HEv(); ev.x = (p_hit[1][0] + p_hit[1][2]) / 2; ev.y = (p_hit[1][1] + p_hit[1][3]) / 2
-    w._on_orbit_click(ev); w.update()
-    check('S16 clicking an Orbit planet selects its row in self.tree', w._selected_path() == f_h1, w._selected_path())
-    # switch to Film Reel and save queue_view
-    saved.clear(); w.show_queue_view('reel'); w.update()
-    check('S16 switching to Film Reel shows reel_frame, builds cards, and saves queue_view',
-          w.queue_view == 'reel' and bool(w.reel_frame.winfo_manager()) and not w.orbit_frame.winfo_manager()
-          and any(k == 'card' for k, _, _ in w._reel_hits)
-          and saved.get('queue_view') == 'reel', (w.queue_view, len(w._reel_hits), saved))
-    # clicking a reel card selects its row in self.tree
-    c_hit = next((p, b) for k, p, b in w._reel_hits if k == 'card' and p == f_h2)
-    ev2 = _HEv(); ev2.x = (c_hit[1][0] + c_hit[1][2]) / 2; ev2.y = (c_hit[1][1] + c_hit[1][3]) / 2
-    w._on_reel_click(ev2); w.update()
-    check('S16 clicking a Film Reel card selects its row in self.tree', w._selected_path() == f_h2, w._selected_path())
-    # view switcher hides on Settings/About and returns on Queue
-    w.show_page('settings'); w.update()
-    check('S16 header view switcher hides on Settings and returns on Queue', not w.view_bar.winfo_manager())
-    w.show_page('queue'); w.update()
-    check('S16 header view switcher returns on Queue', bool(w.view_bar.winfo_manager()))
-    w.show_queue_view('table', save=False); w.update()
-    check('S16 switching to Table shows self.tree_box', bool(w.tree_box.winfo_manager()) and not w.reel_frame.winfo_manager())
-    w.clear(); w.update()
-    # S17 (3.50) Orbit real-batch fixes: distinctive prefix-stripped 2-line labels, 9:16 badge, hover tooltip, >6 -> Table, light orange + red Error
-    batch_names = [
-        'bq_what_if_the_sun_disappeared.html', 'bq_what_if_the_sun_disappeared-short.html',
-        'bq_what_if_black_holes_evaporate.html', 'bq_what_if_black_holes_evaporate-short.html',
-        'bq_what_if_earth_stopped_spinning.html', 'bq_what_if_earth_stopped_spinning-short.html',
-        'bq_what_if_the_moon_vanished.html', 'bq_what_if_the_moon_vanished-short.html',
-        'bq_what_if_gravity_doubled.html', 'bq_what_if_gravity_doubled-short.html',
-    ]
-    lbls = app.orbit_labels(batch_names)
-    check('S17 orbit_labels drops common bq_what_if_ prefix, keeps distinctive names unique, wraps long ones to 2 lines',
-          all(not l.startswith('bq_what_if') for l in lbls)
-          and len(set(lbls)) == len(batch_names)
-          and any('\n' in l for l in lbls), lbls)
-    # Adding 7+ files switches automatically to Table without overwriting saved preference
-    w._view_manual = False; w._auto_table_done = False; saved.clear()
-    w.show_queue_view('orbit', save=False, manual=False); w.update()
+    # S16 (3.52) one queue view: the film reel carries everything the table showed; Orbit and the switcher are gone
+    class _HEv: state = 0
+    def click(path, state=0, kind='card'):
+        box = next(b for k_, p_, b in w._reel_hits if k_ == kind and p_ == path)
+        ev = _HEv(); ev.state = state; ev.x = box[0] + 6; ev.y = box[1] + 6 - w.reel_cv.canvasy(0); w._on_reel_click(ev); w.update()
+    texts = lambda tag: [w.reel_cv.itemcget(i, 'text') for i in w.reel_cv.find_withtag(tag)]
+    batch = [f'bq_why_is_it_cold_when_earth_is_closest_{n}{s_}.html' for n in range(3) for s_ in ('', '-short')]
     b_paths = []
-    for bn in batch_names:
-        bp = os.path.normpath(os.path.join(TMP, bn))
-        open(bp, 'w', encoding='utf-8').write('<canvas id=c></canvas>')
+    for bn in batch:
+        bp = os.path.normpath(os.path.join(TMP, bn)); open(bp, 'w', encoding='utf-8').write('<canvas id=c></canvas>')
         w._add(bp); b_paths.append(bp)
-    w.update()
-    check('S17 adding >6 files defaults Queue view to Table without changing saved setting',
-          w.queue_view == 'table' and bool(w.tree_box.winfo_manager()) and 'queue_view' not in saved,
-          (w.queue_view, saved))
-    # Switch manually to Orbit and verify Short 9:16 + hover tooltip work on Done/Error Short
-    w.fmt.set(app.FORMAT_AUTO)
-    w.show_queue_view('orbit', save=False, manual=True)
-    w.set_row(b_paths[0], 'Done · QC OK', '3:10')
-    w.set_row(b_paths[1], 'Done · QC OK', '0:45')
-    w.set_row(b_paths[3], 'Error', '—')
-    w.refresh_audio(); w.update()
-    short_texts = [w.orbit_cv.itemcget(i, 'text') for i in w.orbit_cv.find_all() if w.orbit_cv.type(i) == 'text']
-    check('S17 Short planets keep clear 9:16 mark even when Done or Error', short_texts.count('9:16') == 5, short_texts.count('9:16'))
-    ph = next((p, b) for k, p, b in w._orbit_hits if k == 'planet' and p == b_paths[1])
-    evh = _HEv(); evh.x = (ph[1][0] + ph[1][2]) / 2; evh.y = (ph[1][1] + ph[1][3]) / 2; evh.x_root = 100; evh.y_root = 100
-    w._on_orbit_motion(evh); w.update()
-    tip_ok = w._orbit_tip is not None and w._orbit_tip.winfo_exists() and w._orbit_hover_path == b_paths[1]
-    w._hide_orbit_tip(); w.update()
-    check('S17 hovering an Orbit planet shows full-name/status tooltip and leaving hides it', tip_ok and w._orbit_tip is None)
+    w.fmt.set(app.FORMAT_AUTO); w.refresh_audio(); w.update()
+    check('S16 the queue shows the film reel only: no view switcher, no table on screen, 6+ files stay in the reel',
+          bool(w.reel_frame.winfo_manager()) and not w.tree_box.winfo_manager() and not hasattr(w, 'view_bar')
+          and not hasattr(w, 'orbit_cv') and sum(k_ == 'card' for k_, _, _ in w._reel_hits) == 6)
+    saved.clear(); w.show_queue_view('orbit'); w.update(); w.show_queue_view('table'); w.update()
+    check("S16 a saved 'orbit' / 'table' view just shows the reel", bool(w.reel_frame.winfo_manager())
+          and not w.tree_box.winfo_manager() and w.queue_view == 'reel' and saved.get('queue_view') == 'reel', (w.queue_view, saved))
+    check('S16 every card shows the folder (the one table column the reel did not have)',
+          all('Video' in t_ for t_ in texts('rmeta')) and len(texts('rmeta')) == 6, texts('rmeta'))
+    click(b_paths[0])
+    check('S16 click selects one card', w._selected_path() == b_paths[0])
+    click(b_paths[2], state=0x0004)
+    check('S16 Ctrl+click adds a second card', set(w.tree.selection()) == {w.rows[b_paths[0]], w.rows[b_paths[2]]}, w.tree.selection())
+    click(b_paths[2], state=0x0004)
+    check('S16 Ctrl+click again takes it out', set(w.tree.selection()) == {w.rows[b_paths[0]]}, w.tree.selection())
+    click(b_paths[0]); click(b_paths[2], state=0x0001)
+    check('S16 Shift+click selects the range', list(w.tree.selection()) == [w.rows[p_] for p_ in b_paths[:3]], w.tree.selection())
+    w.reel_cv.focus_force(); w.reel_cv.event_generate('<Down>'); w.update()
+    check('S16 Down arrow selects the next card', w._selected_path() is not None, w.tree.selection())
+    ev_a = _HEv(); ev_a.keysym = 'Arabic_sheen'; ev_a.keycode = 65; w._on_reel_ctrl(ev_a); w.update()
+    check('S16 Ctrl+A (any keyboard layout) selects all cards', len(w.tree.selection()) == 6, w.tree.selection())
+    click(b_paths[0]); click(b_paths[1], state=0x0004)
+    w.reel_cv.focus_force(); w.reel_cv.event_generate('<Delete>'); w.update()
+    check('S16 Delete on the reel removes both selected scenes', w.files == b_paths[2:], w.files)
+    # S17 (3.52) long names are cut in the middle and the status badge is never dropped, also in a narrow window
+    w.set_row(b_paths[2], 'Done · QC Warn · thumb'); w.geometry(f'{mw + 30}x{max(mh + 40, 1020)}+0+0'); w.update(); w.update()
+    names, all_t = texts('rname'), [w.reel_cv.itemcget(i, 'text') for i in w.reel_cv.find_all() if w.reel_cv.type(i) == 'text']
+    check('S17 narrow window: -short stays visible in cut names', any('…' in n_ for n_ in names)
+          and sum(n_.endswith('-short.html') for n_ in names) == 2, names)
+    check('S17 narrow window: the full status is still on the card', 'Done · QC Warn · thumb' in all_t, all_t)
     err_hex = w.STATUS_COLORS['light']['st_err'].lstrip('#')
     er, eg, eb = int(err_hex[0:2], 16), int(err_hex[2:4], 16), int(err_hex[4:6], 16)
     check('S17 light theme Error row color is red (not amber)', er > 180 and er > eg + 100 and er > eb + 100, w.STATUS_COLORS['light']['st_err'])
-    # S18 (3.51) dark orange accent, middle_truncate keeping -short.html + tooltip, Film Reel v1 thumbnail fallback
+    w.show_page('settings'); w.update()
+    check('S17 header counts hide on Settings', not w.tele_bar.winfo_manager())
+    w.show_page('queue'); w.update()
+    # S18 (3.51) middle_truncate, Film Reel v1 thumbnail fallback, dark orange accent
     mt_short = app.middle_truncate('bq_what_if_the_sun_disappeared-short.html', 28)
     mt_voice = app.middle_truncate('bq_what_if_the_sun_disappeared-short.html [voice]', 34)
     check('S18 middle_truncate keeps -short.html and [voice] visible',
@@ -463,14 +422,9 @@ try:
           and app.find_reel_thumb(sh_html, True).endswith('short_ocean_thumb_v1.jpg')
           and app.find_reel_thumb(nt_html, False) is None)
     w.clear(); w.fmt.set(app.FORMAT_AUTO)
-    w._add(ep_html); w._add(sh_html); w._add(nt_html)
-    w.show_queue_view('reel', save=False, manual=True); w.update()
+    w._add(ep_html); w._add(sh_html); w._add(nt_html); w.update()
     img_items = [i for i in w.reel_cv.find_all() if w.reel_cv.type(i) == 'image']
     check('S18 Film Reel draws thumbnail images for existing v1 thumbs and fallback block otherwise', len(img_items) == 2, len(img_items))
-    w._show_tree_tip(sh_html, 120, 120); w.update()
-    tt_ok = w._tree_tip is not None and w._tree_tip.winfo_exists() and w._tree_hover_path == sh_html
-    w._hide_tree_tip(); w.update()
-    check('S18 Table Name tooltip shows full name and hides on leave', tt_ok and w._tree_tip is None)
     check('S18 dark theme Accent.TButton recolored to orange', getattr(w, '_dark_accent_tinted', False) is True)
     w.clear(); w.update()
 finally:
@@ -481,7 +435,7 @@ w2 = app.App(); w2.withdraw()
 try:
     w2.update()
     check('S3 a saved hidden sidebar starts hidden', not w2.side.winfo_manager() and w2.side_open is False)
-    check('S16 default queue view is orbit', w2.queue_view == 'orbit', w2.queue_view)
+    check('S16 the queue view is the film reel', w2.queue_view == 'reel', w2.queue_view)
 finally:
     w2.destroy(); app.close_log(); shutil.rmtree(TMP, ignore_errors=True)
 check('S0 no real dialog opened', not [c for c in no_dialogs.CALLS if c.startswith('ask')], no_dialogs.CALLS)

@@ -435,5 +435,6 @@
   "ready": "listo",
   "{0} active": "{0} activo(s)",
   "{0} done": "{0} hecho(s)",
-  "{0} queued": "{0} en cola"
+  "{0} queued": "{0} en cola",
+  "Drop scenes here (Ctrl+O)": "Suelta escenas aquí (Ctrl+O)"
 }

@@ -435,5 +435,6 @@
   "ready": "siap",
   "{0} active": "{0} aktif",
   "{0} done": "{0} selesai",
-  "{0} queued": "{0} antre"
+  "{0} queued": "{0} antre",
+  "Drop scenes here (Ctrl+O)": "Letakkan adegan di sini (Ctrl+O)"
 }

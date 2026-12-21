@@ -3,6 +3,12 @@
 Every release is on the [Releases](../../releases) page with its `Seekframe-<version>-Setup.exe`. Installed copies update
 themselves: Seekframe shows **Update to vX.Y** when a new release is out.
 
+## 3.52
+- **One queue view**: the film strips now carry everything the table showed (folder, duration, time, audio, episode,
+  status, warnings), in a more compact card, so a 10-file batch mostly fits. **Orbit, the separate Table and the view
+  switcher are gone.** Ctrl+click / Shift+click select several scenes, Ctrl+A all, Delete removes, Up / Down move.
+  Long names are cut in the middle so `-short.html` stays visible, and the status is never dropped in a narrow window.
+
 ## 3.51
 - **Dark theme orange Render button**: `sv-ttk`'s dark `button-accent-*` sprites are now recolored to Horizon orange
   (`#ea580c`, hover `#f97316`, pressed `#c2410c`) with white glyph/text, matching light theme.

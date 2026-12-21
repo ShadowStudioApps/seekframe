@@ -140,7 +140,7 @@ try:
               ec_song and ec_song['is_song'] and ec_song['complete'] and ec_song['missing'] == [], ec_song)
         # queue column values (index 7, last in values) + clicking the cell lists missing files
         for f_ in (inc, song_f): w._add(f_)
-        w.show_queue_view('table', save=False)
+        w.show_queue_view('reel', save=False)
         w.refresh_audio(); w.update()
         ep_vals = [w.tree.item(w.rows[f_], 'values')[7] for f_ in (full, pf, inc, song_f)]
         check('H7 queue Episode column (index 7): Complete / blank / Missing (4) / Complete',
