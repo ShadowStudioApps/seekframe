@@ -1,5 +1,6 @@
 """Shadow rendering engine: HTML scene -> frames -> audio -> MP4. No GUI code here."""
-VERSION = "3.43"
+VERSION = "3.51"
+CAPTIONS_WEBGL = 'captions not supported (WebGL): the voice is added, the word captions are not drawn.'
 import base64, collections, functools, urllib.parse, http.server, os, shutil, subprocess, sys, tempfile, threading, time, wave
 
 NOWIN = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
@@ -20,8 +21,11 @@ PRESETS = {
 DEFAULT_LUFS, MUSIC_LUFS = -15.0, -14.0
 LUFS_RANGE = (-24.0, -9.0)   # a scene's own shadow-lufs must be inside this (QC still checks the result)
 TP_CEILING_DB = -1.5
-TP_LIMITER = (f'aresample=192000,alimiter=limit={10 ** (TP_CEILING_DB / 20):.4f}:attack=5:release=50:level=0:latency=1,'
-              'aresample=48000')
+def tp_limiter(ceiling_db=TP_CEILING_DB):
+    """4x oversampled true-peak limiter at ceiling_db (no auto make-up gain; latency=1 removes the look-ahead delay)."""
+    return (f'aresample=192000,alimiter=limit={10 ** (ceiling_db / 20):.4f}:attack=5:release=50:level=0:latency=1,'
+            'aresample=48000')
+TP_LIMITER = tp_limiter(TP_CEILING_DB)
 
 def loudnorm_af(lufs=None):
     return f'loudnorm=I={DEFAULT_LUFS if lufs is None else lufs:g}:TP={TP_CEILING_DB:g}:LRA=11'
@@ -191,22 +195,40 @@ def _loud(ffmpeg, path):
     return (float(i[-1]) if i else None), (float(tp.group(1)) if tp and tp.group(1) != '-inf' else None)
 
 def finalize_audio(ffmpeg, wav, tmp, aac=('-c:a', 'aac', '-b:a', '192k'), target=None):
-    """Make the mp4's audio land inside the QC limits AFTER the AAC encode: encode a trial AAC, measure it, and turn the
-    wav down by exactly what is needed (never up) - loudness to AUDIO_TARGET_LUFS when it is louder, true peak to
-    AUDIO_TP_MAX. Measured on a loud song: the limiter gives -1.4 dBTP, but AAC 192k added +1.4 dB (0.0 dBTP) and
-    single-pass loudnorm left -13.6 LUFS. Returns the wav to mux (a new file when it was turned down).
+    """Make the mp4's audio land inside the QC limits AFTER the AAC encode: encode a trial AAC, measure it, turn the
+    wav down ONLY when loudness exceeds `target` (never up), and shave any remaining true-peak overshoot above
+    AUDIO_TP_MAX with the 4x oversampled limiter instead of lowering the whole track.
+    3.46: before, turning the whole track down for a single AAC-overshoot peak left songs ~2-3 dB too quiet
+    (e.g. -16.6 LUFS on a -14 target). Falls back to volume only if the limiter still cannot hold <= AUDIO_TP_MAX.
     target: the loudness to keep under (default AUDIO_TARGET_LUFS = -15; songs use MUSIC_LUFS)."""
     target = AUDIO_TARGET_LUFS if target is None else target
     cur = wav
-    for k in range(3):
+    ceil_db = None
+    for k in range(4):
         trial = os.path.join(tmp, f'trial{k}.m4a')
         if subprocess.run([ffmpeg, '-v', 'error', '-y', '-i', cur, *aac, trial], capture_output=True, creationflags=NOWIN).returncode: return cur
         lufs, tp = _loud(ffmpeg, trial)
         if lufs is None or tp is None: return cur
-        gain = min(0.0, target - lufs if lufs > target + 0.3 else 0.0, AUDIO_TP_MAX - tp if tp > AUDIO_TP_MAX else 0.0)
-        if gain > -0.05: return cur
+        vol_db = (target - lufs) if lufs > target + 0.3 else 0.0
+        over_tp = (tp - AUDIO_TP_MAX) if tp > AUDIO_TP_MAX else 0.0
+        if vol_db >= -0.05 and over_tp <= 0.05: return cur
+        afs = []
+        if vol_db < -0.05:
+            afs.append(f'volume={vol_db:.2f}dB')
+        rem_over = over_tp + vol_db
+        if rem_over > 0.05:
+            if k == 3 and ceil_db is not None:
+                afs.append(f'volume={-rem_over:.2f}dB')   # last-resort safety if extreme peaks still ring past AAC
+            else:
+                if ceil_db is None:
+                    _, wav_tp = _loud(ffmpeg, cur)
+                    base = (wav_tp + vol_db) if wav_tp is not None else TP_CEILING_DB
+                    ceil_db = min(base, TP_CEILING_DB)
+                ceil_db = max(-12.0, ceil_db - rem_over - 0.15)
+                afs.append(tp_limiter(ceil_db))
+        if not afs: return cur
         nxt = os.path.join(tmp, f'final{k}.wav')
-        _ff([ffmpeg, '-y', '-i', cur, '-af', f'volume={gain:.2f}dB', '-c:a', 'pcm_s16le', nxt]); cur = nxt
+        _ff([ffmpeg, '-y', '-i', cur, '-af', ','.join(afs), '-c:a', 'pcm_s16le', nxt]); cur = nxt
     return cur
 
 # Temp folders of a render (frames never go there; audio wavs do). Removed when a render ends; a crash / power cut / killed
@@ -439,6 +461,12 @@ def render(html_path, out_mp4, preset, fps=30, progress=lambda *_: None, cancel=
             bad = runtime_problems(pg.evaluate("""(()=>{const c=document.getElementById('c');
                 return {seek: typeof window.seek, dur: window.DURATION === undefined ? null : window.DURATION, canvas: c ? c.tagName : null}})()"""))
             if bad: raise RuntimeError('The scene cannot render: ' + '; '.join(bad) + '.')
+            # 3.44: decide caption support from canvas#c itself at runtime (getContext('2d') returns null only if #c is WebGL),
+            # so a 2D #c with an offscreen WebGL2 helper canvas gets captions and no false warning.
+            if pg.evaluate("""(()=>{if(!window.NARR||!window.NARR.captions)return false;
+                if(window.__narrNoCaptions)return true;
+                const c=document.getElementById('c');return !!c&&!c.getContext('2d');})()"""):
+                if info is not None: info.setdefault('warnings', []).append(CAPTIONS_WEBGL)
             if sound == 'generated' and not pg.evaluate("typeof window.STYLE_SOUND==='function' && typeof window.SOUND==='object' && typeof window.SOUND.renderOffline==='function'"):
                 sound = 'none'   # the scene has no generated score: render it silent instead of failing after all the frames
             if info is not None: info['sound'] = sound; info['capture'] = capture; info['lufs'] = None if sound == 'none' else (DEFAULT_LUFS if lufs is None else lufs)

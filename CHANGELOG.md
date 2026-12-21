@@ -3,6 +3,63 @@
 Every release is on the [Releases](../../releases) page with its `Seekframe-<version>-Setup.exe`. Installed copies update
 themselves: Seekframe shows **Update to vX.Y** when a new release is out.
 
+## 3.51
+- **Dark theme orange Render button**: `sv-ttk`'s dark `button-accent-*` sprites are now recolored to Horizon orange
+  (`#ea580c`, hover `#f97316`, pressed `#c2410c`) with white glyph/text, matching light theme.
+- **Table view Name column**: widened and given all extra stretch space; long names are truncated in the middle so the
+  end (e.g. `-short.html` and `[voice]`) stays visible, and hovering a Name cell shows the full filename in a tooltip.
+- **Film Reel thumbnails**: displays `<name>_thumb_v1.jpg` (or `short_<name>_thumb_v1.jpg` for Shorts) in the film
+  strip block when present, with a corner format pill; falls back to the colored channel block when missing.
+
+## 3.50
+- **Orbit view fixes for real batches**:
+  - **Distinctive planet labels**: drops the shared word-boundary prefix (e.g. `bq_what_if_`) across queued files and wraps
+    the distinctive part onto up to 2 lines so episodes and Shorts stay distinguishable.
+  - **Persistent `9:16` badge**: every Short planet now carries a clear `9:16` mark regardless of status (Done, Error,
+    Rendering, or Queued).
+  - **Hover tooltip**: hovering an Orbit planet shows the full filename, status, format, and warning count.
+  - **Table default for larger batches**: automatically switches to **Table** when the queue grows past 6 files (without
+    overwriting your saved preference or fighting manual switches).
+  - **Light theme polish**: the **Render** button (and light `Accent.TButton` sprites) now uses Horizon orange (`#ea580c`),
+    and Error rows in the queue table are red (`#dc2626`) instead of amber.
+
+## 3.49
+- **Seekframe Horizon UI**:
+  - **Queue view switcher**: switch anytime between **Orbit** (new default: glowing Horizon core with circular progress
+    arc and clickable orbiting scene planets + bottom Inspector card), **Film Reel** (35mm sprocket film strips with
+    channel thumbnail blocks, status/warning/episode badges, and orange render beam), and **Table** (the 8-column queue
+    table). Saved in `queue_view`; all existing controls, shortcuts, drag-and-drop, warnings, and episode checks work in
+    every view.
+  - **Horizon palette & orange progress bar**: deep obsidian sidebar and Horizon orange accent on the active view pill,
+    sidebar emblem, selection highlights, and progress bar. Light theme stays readable and unchanged for `LIGHT_BG`.
+  - **Live telemetry pills** in the header show done / warning / queued or active counts (auto-hidden on narrow windows).
+
+## 3.48
+- **Episode column for songs**: a Moon Shift / Music folder is complete with 2 thumbnails (video + Short), not 3, so
+  finished songs no longer show *Missing*. A Short thumbnail named `short_<name>_thumb_v*.jpg` now counts and is
+  copied next to the videos too.
+
+## 3.47
+- **Episode check column in the queue**: HTML scenes with `CHANNEL:` in `metadata.txt` now show `Complete` or
+  `Missing (n)` in a new *Episode* column (checking `metadata.txt` with `TITLE:`, 3 `<name>_thumb_v*.jpg` thumbnails,
+  and `<name>.ar.srt` + `<name>_shorts.ar.srt`; songs under Moon Shift / Music skip subtitles). Click the cell to list
+  what is missing. Never blocks rendering; scenes without `CHANNEL:` stay blank.
+
+## 3.46
+- **Songs stay near -14 LUFS after AAC**: when AAC pushed a sharp peak over `-1.2 dBTP`, `finalize_audio()` used to turn
+  the entire track down (leaving songs like `-16.6 LUFS`). It now shaves only the peaks with the 4× oversampled limiter
+  so songs stay close to `-14 LUFS` with true peak `<= -1 dBTP`. Narration / video target (`-15 LUFS`) is unchanged.
+
+## 3.45
+- **Non-blocking warnings after a queue run**: warnings no longer open a blocking *"Check the output"* popup. Each row
+  with warnings shows a `⚠` mark in the Status column (click it or right-click → *Show warnings* to view that scene's
+  warnings), and the status bar shows the warning count. Real render failures still open their error dialog.
+
+## 3.44
+- **No false WebGL caption warning**: narrated 2D scenes that use an offscreen WebGL/WebGL2 helper canvas (e.g. a planet
+  renderer) no longer trigger *"captions not supported (WebGL)"*. Caption support is now checked at runtime on
+  `canvas#c` itself (`getContext('2d')`), so real WebGL / three.js scenes still warn and 2D scenes draw captions quietly.
+
 ## 3.43
 - **Window redesign**:
   - **Sidebar**: colored rounded icon tiles (drawn with Pillow from Windows' icon font, DPI-scaled, dark and light) grouped

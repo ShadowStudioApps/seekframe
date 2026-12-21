@@ -116,6 +116,7 @@ def safe_rel_folder(text):
     return os.path.join(*parts) if parts else ''
 
 _CHANNEL = re.compile(r'^\s*CHANNEL\s*:\s*(.+?)\s*$', re.I | re.M)
+_TITLE = re.compile(r'^\s*TITLE\s*:\s*\S', re.I | re.M)
 
 def scene_metadata(scene_path):
     """metadata.txt next to the scene (the episode folder: full scene, -short scene, thumbnails, metadata.txt), or None."""
@@ -137,12 +138,49 @@ def channel_files(scene_path):
     marker, so the -short scene brings the same ones), 3.40 <name>.ar.srt + <name>_shorts.ar.srt (the Arabic captions the
     upload sends) and that metadata.txt."""
     folder = os.path.dirname(os.path.abspath(scene_path)); name = strip_short_marker(scene_folder_name(scene_path))
-    pat = re.compile(re.escape(name) + r'_thumb_v\d*\.(jpe?g|png)$', re.I)
+    pat = re.compile(r'(short_)?' + re.escape(name) + r'_thumb_v\d*\.(jpe?g|png)$', re.I)
     try: hits = sorted(os.path.join(folder, f) for f in os.listdir(folder) if pat.match(f))
     except OSError: hits = []
     srt = [p for p in (os.path.join(folder, name + '.ar.srt'), os.path.join(folder, name + '_shorts.ar.srt')) if os.path.isfile(p)]
     meta = scene_metadata(scene_path)
     return hits + srt + ([meta] if meta else [])
+
+def episode_check(scene_path):
+    """3.47: check whether an HTML scene's episode folder (one with CHANNEL: in metadata.txt) is complete.
+    Returns None for non-HTML scenes or scenes without CHANNEL:.
+    Checks: metadata.txt with TITLE:, thumbnails <name>_thumb_v*.jpg/.png (3, songs 2: video + Short), and (except songs: Moon Shift / Music)
+    the Arabic captions <name>.ar.srt and <name>_shorts.ar.srt. Reuses scene_channel() and channel_files().
+    -> dict(channel, name, is_song, complete, missing)."""
+    if not scene_path.lower().endswith(('.html', '.htm')): return None
+    channel = scene_channel(scene_path)
+    if not channel: return None
+    name = strip_short_marker(scene_folder_name(scene_path))
+    cl = channel.lower()
+    is_song = ('moon shift' in cl or 'moonshift' in cl or 'music' in cl
+               or re.split(r'[\\/]', scene_out_folder(scene_path))[0].lower() == 'music')
+    basenames = [os.path.basename(p) for p in channel_files(scene_path)]
+    missing = []
+    meta = scene_metadata(scene_path)
+    has_title = False
+    if meta:
+        try:
+            with open(meta, encoding='utf-8-sig', errors='replace') as fh:
+                has_title = bool(_TITLE.search(fh.read(200000)))
+        except OSError:
+            has_title = False
+    if not has_title:
+        missing.append('metadata.txt (TITLE)')
+    tpat = re.compile(r'(short_)?' + re.escape(name) + r'_thumb_v\d*\.(jpe?g|png)$', re.I)
+    thumbs = [b for b in basenames if tpat.match(b)]
+    need = 2 if is_song else 3   # 3.48: a song folder holds one for the video and one for the Short (moonshift-cover-video)
+    if len(thumbs) < need:
+        missing.append(f'{name}_thumb_v*.jpg ({len(thumbs)}/{need})')
+    if not is_song:
+        bset = {b.lower() for b in basenames}
+        for srt in (f'{name}.ar.srt', f'{name}_shorts.ar.srt'):
+            if srt.lower() not in bset:
+                missing.append(srt)
+    return dict(channel=channel, name=name, is_song=is_song, complete=not missing, missing=missing)
 
 def copy_channel_files(scene_path, dest_folder):
     """Copy channel_files() into dest_folder (only when missing there or older): one folder = video + Short + thumbnails +

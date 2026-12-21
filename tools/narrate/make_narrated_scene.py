@@ -77,7 +77,9 @@ def is_narrated(scene_html):
     return MARK in scene_html or 'window.NARR=' in scene_html or 'NARR.b64' in scene_html
 
 def is_webgl(scene_html):
-    """True if the scene draws canvas#c with WebGL (three.js): the 2D caption overlay cannot draw on it."""
+    """Legacy static regex heuristic (kept for compatibility; not used by build_narrated_html).
+    Caption support is checked at runtime on canvas#c in render_core.render() so a 2D #c with an
+    offscreen WebGL helper canvas is not misreported."""
     return bool(re.search(r"WebGLRenderer|getContext\(\s*['\"](?:webgl2?|experimental-webgl)['\"]", scene_html))
 
 def build_narrated_html(scene_html, wav_path, words, style='pop', yh=0.88, gain=1.0, captions=True, info=None):
@@ -95,8 +97,6 @@ def build_narrated_html(scene_html, wav_path, words, style='pop', yh=0.88, gain=
         raise ValueError('words must be a list of {"w","s","e"} (or {"words": [...]})')
     b64, adur = load_wav_b64(wav_path)
     warnings = []
-    if captions and is_webgl(scene_html):
-        warnings.append(CAPTIONS_WEBGL)
     m = re.search(r'DURATION\s*=\s*([0-9.]+)', scene_html)
     if m and adur > float(m.group(1)) + 0.05:
         warnings.append(f'narration {adur:.2f}s is longer than scene DURATION {m.group(1)}s - the tail will be cut.')
@@ -115,7 +115,8 @@ window.NARR=Object.assign(%s,{b64:"%s"});
   if(!NARR.captions) return; let _s; const prev=window.seek;   // a scene may have set seek before this block ran
   Object.defineProperty(window,'seek',{configurable:true,get(){return _s;},set(f){
     _s=function(t){ const r=f.apply(this,arguments); try{ const c=document.getElementById('c'); if(c&&window.Captions){
-      const x=c.getContext('2d'); x.save(); x.setTransform(1,0,0,1,0,0); x.globalAlpha=1;
+      const x=c.getContext('2d'); if(!x){ window.__narrNoCaptions=true; return r; }
+      x.save(); x.setTransform(1,0,0,1,0,0); x.globalAlpha=1;
       Captions.draw(x,c.width,c.height,t,NARR.words,{style:NARR.style,yh:NARR.yh,vertical:c.width<c.height}); x.restore(); } }catch(e){} return r; };
   }});
   if(typeof prev==='function') window.seek=prev;   // re-assign through the setter so it gets wrapped too

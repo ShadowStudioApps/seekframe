@@ -44,27 +44,58 @@ def main():
     try:
         voice = os.path.join(tmp, 'voice.wav')
         subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=f=300:d=3.5,volume=0.6', '-ac', '1', '-c:a', 'pcm_s16le', voice], check=True)
-        for name, src, webgl in SCENES:
-            d = os.path.join(tmp, name.replace(' ', '_')); os.makedirs(d)
+        # build a 2D scene with an offscreen WebGL2 helper canvas (like Bright Questions' planet renderer) inside tmp
+        with open(os.path.join(ROOT, 'tests', 'fixtures', 'narr_2d.html'), encoding='utf-8') as fh:
+            narr_2d_html = fh.read()
+        off_gl_path = os.path.join(tmp, 'narr_2d_offscreen_webgl2.html')
+        off_gl_html = narr_2d_html.replace(
+            "const g = c.getContext('2d');",
+            "const g = c.getContext('2d');\n"
+            "const _off = document.createElement('canvas'); _off.width = 64; _off.height = 64;\n"
+            "const _gl = _off.getContext('webgl2') || _off.getContext('webgl');\n"
+            "if (_gl) { _gl.clearColor(0.2, 0.7, 0.4, 1); _gl.clear(_gl.COLOR_BUFFER_BIT); }"
+        ).replace(
+            "g.fillRect(0, 0, W, H);",
+            "g.fillRect(0, 0, W, H); if (_gl) g.drawImage(_off, 16, 16, 64, 64);"
+        )
+        with open(off_gl_path, 'w', encoding='utf-8') as fh:
+            fh.write(off_gl_html)
+
+        scenes = list(SCENES) + [('2D + offscreen WebGL2', off_gl_path, False)]
+        for name, src, webgl in scenes:
+            d = os.path.join(tmp, name.replace(' ', '_').replace('+', 'plus')); os.makedirs(d)
             with open(src, encoding='utf-8') as fh: html = fh.read()
             shutil.copy(src, os.path.join(d, 'orig.html'))
-            info = {}
+            binfo = {}
             with open(os.path.join(d, 'narr.html'), 'w', encoding='utf-8') as fh:
-                fh.write(mns.build_narrated_html(html, voice, WORDS, style='pop', info=info))
-            webgl_warn = any('captions not supported (WebGL)' in w for w in info['warnings'])
-            check(f'{name}: WebGL caption warning {"present" if webgl else "absent"}', webgl_warn == webgl, '; '.join(info['warnings']) or 'no warnings')
+                fh.write(mns.build_narrated_html(html, voice, WORDS, style='pop', info=binfo))
+            check(f'{name}: no static WebGL warning from build_narrated_html',
+                  not any('captions not supported (WebGL)' in w for w in binfo['warnings']), '; '.join(binfo['warnings']) or 'no warnings')
             o_mp4, n_mp4 = os.path.join(d, 'orig.mp4'), os.path.join(d, 'narr.mp4'); ri = {}
             try:
                 rc.render(os.path.join(d, 'orig.html'), o_mp4, PRESET, **KW)
                 rc.render(os.path.join(d, 'narr.html'), n_mp4, PRESET, info=ri, **KW)
             except Exception as e:
                 check(f'{name}: renders with narration', False, f'{type(e).__name__}: {str(e).splitlines()[0]}'); continue
+            webgl_warn = any('captions not supported (WebGL)' in w for w in ri.get('warnings', []))
+            check(f'{name}: runtime WebGL caption warning {"present" if webgl else "absent"}',
+                  webgl_warn == webgl, '; '.join(ri.get('warnings', [])) or 'no warnings')
             o_db, n_db = band_db(o_mp4), band_db(n_mp4)
             check(f'{name}: voice mixed (300 Hz band)', ri.get('sound') == 'generated' and n_db >= o_db + MIN_GAIN_DB,
                   f'narrated {n_db:.1f} dB vs original {o_db:.1f} dB (+{n_db - o_db:.1f}, need +{MIN_GAIN_DB:g}), sound={ri.get("sound")}')
             if not webgl:
                 yo, yn = yellow_pixels(o_mp4, T_WORD), yellow_pixels(n_mp4, T_WORD)
                 check(f'{name}: caption highlight visible at {T_WORD}s', yn > 100 and yo == 0, f'yellow pixels narrated {yn}, original {yo}')
+
+        # WebGL with captions=False -> no runtime warning either
+        d_off = os.path.join(tmp, 'webgl_no_caps'); os.makedirs(d_off)
+        with open(os.path.join(ROOT, 'tests', 'fixtures', 'webgl_min.html'), encoding='utf-8') as fh: whtml = fh.read()
+        with open(os.path.join(d_off, 'narr.html'), 'w', encoding='utf-8') as fh:
+            fh.write(mns.build_narrated_html(whtml, voice, WORDS, style='pop', captions=False))
+        ri_off = {}
+        rc.render(os.path.join(d_off, 'narr.html'), os.path.join(d_off, 'out.mp4'), PRESET, info=ri_off, **{**KW, 'max_frames': 10})
+        check('WebGL with captions off -> no runtime WebGL warning',
+              not any('captions not supported (WebGL)' in w for w in ri_off.get('warnings', [])), '; '.join(ri_off.get('warnings', [])) or 'no warnings')
 
         # a scene whose SOUND has no renderOffline: the wrap fails, __ready must stay false and a page error must say why
         with open(os.path.join(ROOT, 'tests', 'fixtures', 'narr_2d.html'), encoding='utf-8') as fh: html = fh.read()

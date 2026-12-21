@@ -79,6 +79,27 @@ try:
     out = os.path.join(tmp, 'item.mp4'); info = {}
     app.render_item(plain, out, PRESET, dict(vertical=False, sound='file', audio_file=loud, capture='jpeg'), info=info)   # no lufs given: decided inside
     check('L3 render_item picks -14 by itself for a song (skills that call it directly get it too)', info.get('lufs') == -14, info.get('lufs'))
+    # L4 (3.46): peaky song where AAC overshoots -1.2 dBTP -> limiter shaves peaks instead of turning the whole track down
+    import subprocess
+    ff = rc.find_ffmpeg()
+    peaky_src = os.path.join(tmp, 'peaky_src.wav'); peaky_ext = os.path.join(tmp, 'peaky_ext.wav')
+    peaky_raw = os.path.join(tmp, 'peaky_raw.m4a'); peaky_aac = os.path.join(tmp, 'peaky_final.m4a')
+    subprocess.run([ff, '-v', 'error', '-y',
+                    '-f', 'lavfi', '-i', 'anoisesrc=color=pink:amplitude=0.6:d=12:r=48000',
+                    '-f', 'lavfi', '-i', 'sine=f=55:d=12:r=48000',
+                    '-f', 'lavfi', '-i', "aevalsrc='if(lt(mod(t,0.5),0.005),0.95*sin(2*PI*10000*t+PI/4),0)':s=48000:d=12",
+                    '-filter_complex', '[0][1][2]amix=inputs=3:normalize=0,alimiter=limit=0.95:level=0:latency=1,aformat=channel_layouts=stereo',
+                    peaky_src], check=True)
+    subprocess.run([ff, '-v', 'error', '-y', '-i', peaky_src, '-af', rc.ext_audio_af(-14.0), '-ar', '48000', '-t', '12', peaky_ext], check=True)
+    subprocess.run([ff, '-v', 'error', '-y', '-i', peaky_ext, '-c:a', 'aac', '-b:a', '192k', peaky_raw], check=True)
+    pl_b, ptp_b = rc._loud(ff, peaky_raw)
+    peaky_wav = rc.finalize_audio(ff, peaky_ext, tmp, target=-14.0)
+    subprocess.run([ff, '-v', 'error', '-y', '-i', peaky_wav, '-c:a', 'aac', '-b:a', '192k', peaky_aac], check=True)
+    pl_a, ptp_a = rc._loud(ff, peaky_aac)
+    check('L4 peaky song (AAC overshoot > -1.2 dBTP): limiter keeps LUFS near -14 and true peak <= -1 dBTP',
+          ptp_b is not None and ptp_b > rc.AUDIO_TP_MAX and ptp_a is not None and ptp_a <= -1.0
+          and pl_a is not None and pl_a >= -15.2 and pl_a >= pl_b - 0.5,
+          f'before {pl_b} LUFS / {ptp_b} dBTP -> after {pl_a} LUFS / {ptp_a} dBTP')
 except Exception as e:
     import traceback; traceback.print_exc(); check('L3 renders ran', False, e)
 

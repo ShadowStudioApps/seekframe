@@ -69,9 +69,16 @@ def main():
         mns.build_narrated_html('<html><script>window.SOUND={};window.DURATION=1.0;window.seek=1</script></body></html>', long, WORDS, info=info3)
         check('longer than DURATION -> warning', len(info3.get('warnings', [])) == 1 and 'longer than scene DURATION' in info3['warnings'][0], str(info3.get('warnings')))
 
-        # ------------------------------------------------ WebGL scene: voice yes, captions reported as unsupported
-        infw = {}; mns.build_narrated_html(read(WEBGL), mono, WORDS, info=infw)
-        check('WebGL scene -> "captions not supported (WebGL)" warning', any('captions not supported (WebGL)' in w for w in infw['warnings']), str(infw['warnings']))
+        # ------------------------------------------------ WebGL check moved to runtime on canvas#c (3.44): no static false warning
+        infw = {}; hw = mns.build_narrated_html(read(WEBGL), mono, WORDS, info=infw)
+        check('WebGL scene -> no static warning at build time (checked at runtime on #c)', infw['warnings'] == [], str(infw['warnings']))
+        check('caption wrapper marks __narrNoCaptions when #c has no 2D context', 'window.__narrNoCaptions=true' in hw)
+        scene_off_gl = scene.replace(
+            "const g = c.getContext('2d');",
+            "const g = c.getContext('2d'); const _off = document.createElement('canvas'); _off.getContext('webgl2');"
+        )
+        info_off = {}; mns.build_narrated_html(scene_off_gl, mono, WORDS, info=info_off)
+        check('2D scene with offscreen webgl2 helper -> no build-time warning', info_off['warnings'] == [], str(info_off['warnings']))
         infn = {}; mns.build_narrated_html(read(WEBGL), mono, WORDS, captions=False, info=infn)
         check('WebGL scene with captions off -> no warning', infn['warnings'] == [], str(infn['warnings']))
         check('2D scene -> no WebGL warning', info.get('warnings') == [])

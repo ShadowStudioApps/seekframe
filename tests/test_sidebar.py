@@ -254,11 +254,11 @@ try:
           bool(w.side.winfo_manager()) if wide_w >= w._side_need else True,
           f'w={w.winfo_width()}, need={w._side_need}, side={w.side.winfo_manager()!r}')
     # Queue reflow at narrow width (near minsize): Treeview columns shrink to fit, buttons/Options/checks wrap
-    w.geometry(f'{mw + 30}x{max(mh + 40, 1020)}+0+0'); w.update()
-    cols = ('name', 'status', 'dur', 'audio', 'fmt', 'time', 'folder')
+    w.show_queue_view('table', save=False); w.geometry(f'{mw + 30}x{max(mh + 40, 1020)}+0+0'); w.update()
+    cols = ('name', 'status', 'dur', 'audio', 'fmt', 'time', 'folder', 'episode')
     col_sum = sum(w.tree.column(c, 'width') for c in cols)
     check('S13 Treeview columns stretch and shrink to fit narrow window',
-          all(bool(w.tree.column(c, 'stretch')) for c in cols) and col_sum <= w.tree.winfo_width() + 8,
+          bool(w.tree.column('name', 'stretch')) and col_sum <= w.tree.winfo_width() + 8,
           f'col_sum={col_sum}, tree_w={w.tree.winfo_width()}')
     check('S13 narrow Queue wraps buttons and Options (action buttons fit or wrap)',
           w._bt_cols == 3 and w._opt_cols == 1 and w._act_frame.winfo_reqwidth() <= w.winfo_width(),
@@ -285,13 +285,203 @@ try:
           w.set_section == 'general' and w.set_sections['general'].winfo_manager() == 'pack'
           and not w.set_sections['save'].winfo_manager() and len(w._chk_list) == 3
           and str(w.open_log_btn).startswith(str(w.set_sections['general'])))
+    # S15 (3.45) non-blocking warnings after a queue run: no popup, warning sign in Status column, click / right-click shows them,
+    # count in status bar, real render failures keep their error dialog
+    w.show_page('queue'); w.show_queue_view('table', save=False); w.update()
+    f_warn = os.path.normpath(os.path.join(TMP, 'warn_scene.html'))
+    f_ok = os.path.normpath(os.path.join(TMP, 'ok_scene.html'))
+    open(f_warn, 'w', encoding='utf-8').write('<canvas id=c></canvas>')
+    open(f_ok, 'w', encoding='utf-8').write('<canvas id=c></canvas>')
+    w._add(f_warn); w._add(f_ok); w.update()
+    w.row_warnings[f_warn] = ['warn_scene.html: QC WARN - loudness', 'warn_scene.html: fallback audio used']
+    w.q.put(('row', f_warn, 'Done · QC WARN', '0:04'))
+    w.q.put(('row', f_ok, 'Done · QC OK', '0:04'))
+    w.q.put(('end', [os.path.join(TMP, 'warn_scene.mp4'), os.path.join(TMP, 'ok_scene.mp4')], [],
+             ['warn_scene.html: QC WARN - loudness', 'warn_scene.html: fallback audio used'], False, []))
+    calls_before = len(no_dialogs.CALLS)
+    real_notify_s15 = app.notify; app.notify = lambda *a, **k: None
+    try:
+        w.poll(); w.update()
+    finally:
+        app.notify = real_notify_s15
+    new_calls = no_dialogs.CALLS[calls_before:]
+    st_warn_row = w.tree.item(w.rows[f_warn], 'values')[1]
+    st_ok_row = w.tree.item(w.rows[f_ok], 'values')[1]
+    check('S15 batch warnings: no showwarning popup, warning sign only on warned row, count in status bar',
+          not any('showwarning' in c for c in new_calls)
+          and app.WARN_MARK in st_warn_row and app.WARN_MARK not in st_ok_row
+          and '2 warning' in w.status.cget('text'),
+          (new_calls, st_warn_row, st_ok_row, w.status.cget('text')))
+    # Clicking the Status column of the warned row opens its warning window; clean row does not
+    bb_w = w.tree.bbox(w.rows[f_warn], 'status')
+    bb_o = w.tree.bbox(w.rows[f_ok], 'status')
+    class _Ev: pass
+    if bb_w:
+        e = _Ev(); e.x = bb_w[0] + bb_w[2] // 2; e.y = bb_w[1] + bb_w[3] // 2
+        w._on_tree_click(e); w.update()
+    else:
+        w.show_row_warnings(f_warn); w.update()
+    ww = w._warn_win
+    wtxt = ww._warn_text.get('1.0', 'end').strip() if ww and ww.winfo_exists() else ''
+    check('S15 clicking warning sign opens non-blocking window with that scene warnings',
+          ww is not None and ww.winfo_exists() and 'loudness' in wtxt and 'fallback audio' in wtxt, wtxt)
+    if ww and ww.winfo_exists(): ww.destroy()
+    if bb_o:
+        e2 = _Ev(); e2.x = bb_o[0] + bb_o[2] // 2; e2.y = bb_o[1] + bb_o[3] // 2; w._warn_win = None
+        w._on_tree_click(e2); w.update()
+        check('S15 clicking clean row Status column does not open warnings window', w._warn_win is None)
+    # Right-click menu enables Show warnings on warned row and disables it on clean row
+    import tkinter as _tk
+    real_popup = _tk.Menu.tk_popup; _tk.Menu.tk_popup = lambda *a, **k: None
+    try:
+        ev = _Ev(); ev.x_root = 0; ev.y_root = 0
+        w.tree.selection_set(w.rows[f_warn]); ev.y = (bb_w[1] + bb_w[3] // 2) if bb_w else 0
+        w._on_tree_right_click(ev)
+        idx_w = next(i for i in range(w.tree_menu.index('end') + 1) if w.tree_menu.type(i) == 'command' and w.tree_menu.entrycget(i, 'label') == 'Show warnings')
+        en_warn = w.tree_menu.entrycget(idx_w, 'state')
+        w.tree.selection_set(w.rows[f_ok]); ev.y = (bb_o[1] + 4) if bb_o else 0
+        w._on_tree_right_click(ev)
+        idx_o = next(i for i in range(w.tree_menu.index('end') + 1) if w.tree_menu.type(i) == 'command' and w.tree_menu.entrycget(i, 'label') == 'Show warnings')
+        en_ok = w.tree_menu.entrycget(idx_o, 'state')
+    finally:
+        _tk.Menu.tk_popup = real_popup
+    check('S15 right-click Show warnings enabled for warned row, disabled for clean row',
+          en_warn == 'normal' and en_ok == 'disabled', (en_warn, en_ok))
+    # Real render failures still show the error dialog
+    calls_before2 = len(no_dialogs.CALLS)
+    real_notify_s15 = app.notify; app.notify = lambda *a, **k: None
+    w.q.put(('end', [], ['bad.html: render crashed'], [], False, []))
+    try:
+        w.poll(); w.update()
+    finally:
+        app.notify = real_notify_s15
+    check('S15 real render failure still opens showerror dialog',
+          any('showerror' in c for c in no_dialogs.CALLS[calls_before2:]), no_dialogs.CALLS[calls_before2:])
+    # Removing a warned row clears its stored warnings
+    w.tree.selection_set(w.rows[f_warn]); w.remove()
+    check('S15 removing a row clears its stored warnings', f_warn not in w.row_warnings)
+    w.tree.selection_set(w.rows[f_ok]); w.remove()
+    # S16 (3.49) Seekframe Horizon: Orbit default, switch to Film Reel and Table, save queue_view, click planet/reel selects row
+    w.show_queue_view('orbit', save=False); w.update()
+    f_h1 = os.path.normpath(os.path.join(TMP, 'horizon_a.html'))
+    f_h2 = os.path.normpath(os.path.join(TMP, 'horizon_b.html'))
+    open(f_h1, 'w', encoding='utf-8').write('<canvas id=c></canvas>')
+    open(f_h2, 'w', encoding='utf-8').write('<canvas id=c></canvas>')
+    w._add(f_h1); w._add(f_h2)
+    w.row_warnings[f_h1] = ['horizon_a.html: sample warning']
+    w.set_row(f_h1, 'Done · QC WARN', '0:12'); w.set_row(f_h2, 'Queued')
+    w.update()
+    check('S16 Orbit view is active with glowing canvas and planets',
+          w.queue_view == 'orbit' and bool(w.orbit_frame.winfo_manager())
+          and not w.reel_frame.winfo_manager() and not w.tree_box.winfo_manager()
+          and any(k == 'planet' for k, _, _ in w._orbit_hits),
+          (w.queue_view, w._orbit_hits[:4]))
+    # clicking a planet selects the corresponding row in self.tree
+    p_hit = next((p, b) for k, p, b in w._orbit_hits if k == 'planet' and p == f_h1)
+    class _HEv: pass
+    ev = _HEv(); ev.x = (p_hit[1][0] + p_hit[1][2]) / 2; ev.y = (p_hit[1][1] + p_hit[1][3]) / 2
+    w._on_orbit_click(ev); w.update()
+    check('S16 clicking an Orbit planet selects its row in self.tree', w._selected_path() == f_h1, w._selected_path())
+    # switch to Film Reel and save queue_view
+    saved.clear(); w.show_queue_view('reel'); w.update()
+    check('S16 switching to Film Reel shows reel_frame, builds cards, and saves queue_view',
+          w.queue_view == 'reel' and bool(w.reel_frame.winfo_manager()) and not w.orbit_frame.winfo_manager()
+          and any(k == 'card' for k, _, _ in w._reel_hits)
+          and saved.get('queue_view') == 'reel', (w.queue_view, len(w._reel_hits), saved))
+    # clicking a reel card selects its row in self.tree
+    c_hit = next((p, b) for k, p, b in w._reel_hits if k == 'card' and p == f_h2)
+    ev2 = _HEv(); ev2.x = (c_hit[1][0] + c_hit[1][2]) / 2; ev2.y = (c_hit[1][1] + c_hit[1][3]) / 2
+    w._on_reel_click(ev2); w.update()
+    check('S16 clicking a Film Reel card selects its row in self.tree', w._selected_path() == f_h2, w._selected_path())
+    # view switcher hides on Settings/About and returns on Queue
+    w.show_page('settings'); w.update()
+    check('S16 header view switcher hides on Settings and returns on Queue', not w.view_bar.winfo_manager())
+    w.show_page('queue'); w.update()
+    check('S16 header view switcher returns on Queue', bool(w.view_bar.winfo_manager()))
+    w.show_queue_view('table', save=False); w.update()
+    check('S16 switching to Table shows self.tree_box', bool(w.tree_box.winfo_manager()) and not w.reel_frame.winfo_manager())
+    w.clear(); w.update()
+    # S17 (3.50) Orbit real-batch fixes: distinctive prefix-stripped 2-line labels, 9:16 badge, hover tooltip, >6 -> Table, light orange + red Error
+    batch_names = [
+        'bq_what_if_the_sun_disappeared.html', 'bq_what_if_the_sun_disappeared-short.html',
+        'bq_what_if_black_holes_evaporate.html', 'bq_what_if_black_holes_evaporate-short.html',
+        'bq_what_if_earth_stopped_spinning.html', 'bq_what_if_earth_stopped_spinning-short.html',
+        'bq_what_if_the_moon_vanished.html', 'bq_what_if_the_moon_vanished-short.html',
+        'bq_what_if_gravity_doubled.html', 'bq_what_if_gravity_doubled-short.html',
+    ]
+    lbls = app.orbit_labels(batch_names)
+    check('S17 orbit_labels drops common bq_what_if_ prefix, keeps distinctive names unique, wraps long ones to 2 lines',
+          all(not l.startswith('bq_what_if') for l in lbls)
+          and len(set(lbls)) == len(batch_names)
+          and any('\n' in l for l in lbls), lbls)
+    # Adding 7+ files switches automatically to Table without overwriting saved preference
+    w._view_manual = False; w._auto_table_done = False; saved.clear()
+    w.show_queue_view('orbit', save=False, manual=False); w.update()
+    b_paths = []
+    for bn in batch_names:
+        bp = os.path.normpath(os.path.join(TMP, bn))
+        open(bp, 'w', encoding='utf-8').write('<canvas id=c></canvas>')
+        w._add(bp); b_paths.append(bp)
+    w.update()
+    check('S17 adding >6 files defaults Queue view to Table without changing saved setting',
+          w.queue_view == 'table' and bool(w.tree_box.winfo_manager()) and 'queue_view' not in saved,
+          (w.queue_view, saved))
+    # Switch manually to Orbit and verify Short 9:16 + hover tooltip work on Done/Error Short
+    w.fmt.set(app.FORMAT_AUTO)
+    w.show_queue_view('orbit', save=False, manual=True)
+    w.set_row(b_paths[0], 'Done · QC OK', '3:10')
+    w.set_row(b_paths[1], 'Done · QC OK', '0:45')
+    w.set_row(b_paths[3], 'Error', '—')
+    w.refresh_audio(); w.update()
+    short_texts = [w.orbit_cv.itemcget(i, 'text') for i in w.orbit_cv.find_all() if w.orbit_cv.type(i) == 'text']
+    check('S17 Short planets keep clear 9:16 mark even when Done or Error', short_texts.count('9:16') == 5, short_texts.count('9:16'))
+    ph = next((p, b) for k, p, b in w._orbit_hits if k == 'planet' and p == b_paths[1])
+    evh = _HEv(); evh.x = (ph[1][0] + ph[1][2]) / 2; evh.y = (ph[1][1] + ph[1][3]) / 2; evh.x_root = 100; evh.y_root = 100
+    w._on_orbit_motion(evh); w.update()
+    tip_ok = w._orbit_tip is not None and w._orbit_tip.winfo_exists() and w._orbit_hover_path == b_paths[1]
+    w._hide_orbit_tip(); w.update()
+    check('S17 hovering an Orbit planet shows full-name/status tooltip and leaving hides it', tip_ok and w._orbit_tip is None)
+    err_hex = w.STATUS_COLORS['light']['st_err'].lstrip('#')
+    er, eg, eb = int(err_hex[0:2], 16), int(err_hex[2:4], 16), int(err_hex[4:6], 16)
+    check('S17 light theme Error row color is red (not amber)', er > 180 and er > eg + 100 and er > eb + 100, w.STATUS_COLORS['light']['st_err'])
+    # S18 (3.51) dark orange accent, middle_truncate keeping -short.html + tooltip, Film Reel v1 thumbnail fallback
+    mt_short = app.middle_truncate('bq_what_if_the_sun_disappeared-short.html', 28)
+    mt_voice = app.middle_truncate('bq_what_if_the_sun_disappeared-short.html [voice]', 34)
+    check('S18 middle_truncate keeps -short.html and [voice] visible',
+          mt_short.endswith('-short.html') and '…' in mt_short and len(mt_short) <= 28
+          and mt_voice.endswith('-short.html [voice]') and len(mt_voice) <= 34, (mt_short, mt_voice))
+    from PIL import Image as _PIm
+    td = os.path.join(TMP, 'reel_thumb_ep'); os.makedirs(td, exist_ok=True)
+    ep_html = os.path.normpath(os.path.join(td, 'ocean.html'))
+    sh_html = os.path.normpath(os.path.join(td, 'short_ocean.html'))
+    nt_html = os.path.normpath(os.path.join(td, 'no_thumb.html'))
+    for p_ in (ep_html, sh_html, nt_html): open(p_, 'w', encoding='utf-8').write('<canvas id=c></canvas>')
+    _PIm.new('RGB', (160, 90), (20, 120, 200)).save(os.path.join(td, 'ocean_thumb_v1.jpg'))
+    _PIm.new('RGB', (90, 160), (200, 80, 30)).save(os.path.join(td, 'short_ocean_thumb_v1.jpg'))
+    check('S18 find_reel_thumb finds v1 thumb for 16:9 and short_ v1 thumb for 9:16, None when missing',
+          app.find_reel_thumb(ep_html, False).endswith('ocean_thumb_v1.jpg')
+          and app.find_reel_thumb(sh_html, True).endswith('short_ocean_thumb_v1.jpg')
+          and app.find_reel_thumb(nt_html, False) is None)
+    w.clear(); w.fmt.set(app.FORMAT_AUTO)
+    w._add(ep_html); w._add(sh_html); w._add(nt_html)
+    w.show_queue_view('reel', save=False, manual=True); w.update()
+    img_items = [i for i in w.reel_cv.find_all() if w.reel_cv.type(i) == 'image']
+    check('S18 Film Reel draws thumbnail images for existing v1 thumbs and fallback block otherwise', len(img_items) == 2, len(img_items))
+    w._show_tree_tip(sh_html, 120, 120); w.update()
+    tt_ok = w._tree_tip is not None and w._tree_tip.winfo_exists() and w._tree_hover_path == sh_html
+    w._hide_tree_tip(); w.update()
+    check('S18 Table Name tooltip shows full name and hides on leave', tt_ok and w._tree_tip is None)
+    check('S18 dark theme Accent.TButton recolored to orange', getattr(w, '_dark_accent_tinted', False) is True)
+    w.clear(); w.update()
 finally:
     w.destroy()
 # S3: a saved hidden sidebar starts hidden
 app.load_cfg = lambda: {'sidebar': False}
 w2 = app.App(); w2.withdraw()
 try:
-    w2.update(); check('S3 a saved hidden sidebar starts hidden', not w2.side.winfo_manager() and w2.side_open is False)
+    w2.update()
+    check('S3 a saved hidden sidebar starts hidden', not w2.side.winfo_manager() and w2.side_open is False)
+    check('S16 default queue view is orbit', w2.queue_view == 'orbit', w2.queue_view)
 finally:
     w2.destroy(); app.close_log(); shutil.rmtree(TMP, ignore_errors=True)
 check('S0 no real dialog opened', not [c for c in no_dialogs.CALLS if c.startswith('ask')], no_dialogs.CALLS)

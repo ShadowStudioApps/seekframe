@@ -115,6 +115,52 @@ try:
         check('H6 not signed in: the dialog warns and picks nothing', dlg.channel.get() == '' and 'not signed in' in dlg.msg.cget('text'), (dlg.channel.get(), dlg.msg.cget('text')))
         dlg.top.destroy()
         check('H6 no real dialog opened', not [c for c in no_dialogs.CALLS if c.startswith('ask')], no_dialogs.CALLS)
+        # H7 (3.47) Episode check column in queue (temp folders only)
+        ec_ok = sp.episode_check(full)
+        check('H7 complete episode with CHANNEL: -> complete, no missing files', ec_ok and ec_ok['complete'] and ec_ok['missing'] == [], ec_ok)
+        check('H7 scene without CHANNEL: -> None (shows nothing)', sp.episode_check(pf) is None)
+        # incomplete episode: missing TITLE, 2 thumbs, both .ar.srt
+        inc_d = os.path.join(TMP, 'episodes', 'inc'); os.makedirs(inc_d)
+        inc = os.path.join(inc_d, 'inc.html'); shutil.copyfile(FIX, inc)
+        open(os.path.join(inc_d, 'metadata.txt'), 'w', encoding='utf-8').write('CHANNEL: Bright Questions\n')
+        open(os.path.join(inc_d, 'inc_thumb_v1.jpg'), 'wb').write(b'\xff\xd8a')
+        ec_inc = sp.episode_check(inc)
+        check('H7 incomplete episode reports TITLE, thumbs (1/3), and both .ar.srt',
+              ec_inc and not ec_inc['complete']
+              and 'metadata.txt (TITLE)' in ec_inc['missing']
+              and any('inc_thumb_v*.jpg (1/3)' == m for m in ec_inc['missing'])
+              and 'inc.ar.srt' in ec_inc['missing'] and 'inc_shorts.ar.srt' in ec_inc['missing'], ec_inc)
+        # song episode (Moon Shift / Music): needs no subtitles
+        song_d = os.path.join(TMP, 'episodes', 'song'); os.makedirs(song_d)
+        song_f = os.path.join(song_d, 'night.html'); shutil.copyfile(FIX, song_f)
+        open(os.path.join(song_d, 'metadata.txt'), 'w', encoding='utf-8').write('CHANNEL: Moon Shift Music\nTITLE: Night Drive\n')
+        for n in ('night_thumb_v1.jpg', 'short_night_thumb_v1.jpg'): open(os.path.join(song_d, n), 'wb').write(b'\xff\xd8s')   # 3.48: a song has 2
+        ec_song = sp.episode_check(song_f)
+        check('H7 song episode (Moon Shift / Music) needs no subtitles -> Complete',
+              ec_song and ec_song['is_song'] and ec_song['complete'] and ec_song['missing'] == [], ec_song)
+        # queue column values (index 7, last in values) + clicking the cell lists missing files
+        for f_ in (inc, song_f): w._add(f_)
+        w.show_queue_view('table', save=False)
+        w.refresh_audio(); w.update()
+        ep_vals = [w.tree.item(w.rows[f_], 'values')[7] for f_ in (full, pf, inc, song_f)]
+        check('H7 queue Episode column (index 7): Complete / blank / Missing (4) / Complete',
+              ep_vals == ['Complete', '', 'Missing (4)', 'Complete'], ep_vals)
+        bb = w.tree.bbox(w.rows[inc], 'episode')
+        class _Ev: pass
+        if bb:
+            e = _Ev(); e.x = bb[0] + bb[2] // 2; e.y = bb[1] + bb[3] // 2
+            w._on_tree_click(e); w.update()
+        else:
+            w.show_episode_missing(inc); w.update()
+        ew = w._ep_win
+        etxt = ew._ep_text.get('1.0', 'end').strip() if ew and ew.winfo_exists() else ''
+        check('H7 clicking Episode cell opens non-blocking window listing missing files',
+              ew is not None and ew.winfo_exists() and 'metadata.txt (TITLE)' in etxt
+              and 'inc_thumb_v*.jpg (1/3)' in etxt and 'inc.ar.srt' in etxt and 'inc_shorts.ar.srt' in etxt, etxt)
+        if ew and ew.winfo_exists(): ew.destroy()
+        # incomplete episode never blocks rendering
+        r_inc = app.render_scene(inc, DRAFT, out, dict(opts))
+        check('H7 incomplete episode still renders (never blocks)', r_inc['status'] == 'done', r_inc['error'])
     finally:
         w.destroy()
 finally:

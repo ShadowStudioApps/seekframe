@@ -282,11 +282,15 @@ def q8():
 def q8_end():
     a.snd.set(app.SOUNDS[0])
     d = results['Q8_dir']; files = mp4s(d); full = rows_full()
-    warned = [m for m in msgs if m[0] == 'showwarning' and 'narration needs generated sound' in m[2]]
+    no_popup = not [m for m in msgs if m[0] == 'showwarning']
+    rw = a.row_warnings.get(os.path.normpath(N2D), [])
+    st_txt = a.status.cget('text')
     db = _band_db(os.path.join(d, files[0]), 0.0, 0.5) if files else None
     check('Q8', 'renders the narrated temp scene', started == ['q_n2d.html (narrated)'], ' -> '.join(started), 'q_n2d.html (narrated)')
-    check('Q8', 'row Done, marker kept', full and full[0][0] == 'q_n2d.html [voice]' and full[0][1].startswith('Done'), names(full), "q_n2d.html [voice]=Done ...")
-    check('Q8', 'warning: needs generated sound', bool(warned), warned[0][2].split('\n')[0][:90] if warned else 'no such warning', "'... narration needs generated sound ...'")
+    check('Q8', 'row Done, marker kept, warning sign shown', full and full[0][0] == 'q_n2d.html [voice]' and full[0][1].startswith('Done') and app.WARN_MARK in full[0][1], names(full), f"q_n2d.html [voice]=Done ... {app.WARN_MARK}")
+    check('Q8', 'warning: no popup, stored on row, count in status bar',
+          no_popup and any('narration needs generated sound' in w for w in rw) and 'warning' in st_txt,
+          f'popup={not no_popup}, row_warnings={rw[:1]}, status={st_txt!r}', 'no popup, warning on row, count in status bar')
     check('Q8', 'voice in the mp4 (not the external file)', files == ['q_n2d/q_n2d.mp4'] and db is not None and db > -25,
           f"{', '.join(files) or 'none'}; 300 Hz band {db if db is None else round(db, 1)} dB", 'q_n2d/q_n2d.mp4, 300 Hz band above -25 dB')
     check('Q8', 'no temp scene left', not temps(), ', '.join(temps()) or 'none', 'none')
