@@ -771,39 +771,23 @@ class App(Root):
         self._icon_ttf = next((os.path.join(fonts, n) for n in ('SegoeIcons.ttf', 'segmdl2.ttf') if os.path.isfile(os.path.join(fonts, n))), None)
         return self._icon_ttf
 
-    def _horizon_emblem(self, size_pt=30):
-        """Small glowing black-hole accretion emblem for the Horizon sidebar brand header (Pillow, cached)."""
-        k = self.winfo_fpixels('1i') / 96
-        px = max(20, round(size_pt * k))
-        key = ('emblem', px, self.theme)
+    def _app_emblem(self, size_pt=30):
+        """The app icon (assets/shadow.ico) for the sidebar brand header (Pillow, cached; None if it cannot be read)."""
+        px = max(20, round(size_pt * self.winfo_fpixels('1i') / 96))
+        key = ('emblem', px)
         cache = getattr(self, '_icon_cache', None)
         if cache is None: cache = self._icon_cache = {}
         if key in cache: return cache[key]
         try:
             import base64, io
-            from PIL import Image, ImageDraw, ImageFilter
-            S = px * 3
-            im = Image.new('RGBA', (S, S), (0, 0, 0, 0))
-            glow = Image.new('RGBA', (S, S), (0, 0, 0, 0))
-            gd = ImageDraw.Draw(glow)
-            pad = round(S * 0.14)
-            gd.ellipse((pad, pad, S - pad, S - pad), fill=(249, 115, 22, 180))
-            glow = glow.filter(ImageFilter.GaussianBlur(radius=max(2, S * 0.08)))
-            im.alpha_composite(glow)
-            dr = ImageDraw.Draw(im)
-            rp = round(S * 0.21)
-            dr.ellipse((rp, rp, S - rp, S - rp), fill=(251, 146, 60, 255))
-            # angled bright accretion band
-            dr.ellipse((round(S * 0.10), round(S * 0.39), round(S * 0.90), round(S * 0.61)), outline=(254, 215, 170, 230), width=max(2, round(S * 0.045)))
-            cp = round(S * 0.29)
-            dr.ellipse((cp, cp, S - cp, S - cp), fill=(8, 9, 13, 255))
-            im = im.resize((px, px), Image.LANCZOS)
+            from PIL import Image
+            base = getattr(sys, '_MEIPASS', None) or os.path.dirname(os.path.abspath(__file__))
+            with Image.open(os.path.join(base, 'assets', 'shadow.ico')) as im0: im = im0.convert('RGBA').resize((px, px), Image.LANCZOS)
             buf = io.BytesIO(); im.save(buf, 'PNG')
-            img = tk.PhotoImage(master=self, data=base64.b64encode(buf.getvalue()).decode('ascii'), format='png')
-            cache[key] = img
-            return img
+            cache[key] = tk.PhotoImage(master=self, data=base64.b64encode(buf.getvalue()).decode('ascii'), format='png')
         except Exception:
-            log.exception('horizon emblem'); return None
+            log.exception('sidebar emblem'); cache[key] = None
+        return cache[key]
 
     def _tile_icon(self, glyph, bg, size_pt=24, fg='#ffffff'):
         """Rounded colored square PNG tile with a white icon-font glyph (Pillow, DPI-scaled, cached)."""
@@ -1429,7 +1413,7 @@ class App(Root):
                     if isinstance(x, tk.Frame):
                         for y in x.winfo_children(): y.config(background=c['bg'])
         if hasattr(self, 'side_emblem'):
-            emb = self._horizon_emblem(30)
+            emb = self._app_emblem(30)
             if emb is not None:
                 self.side_emblem.config(image=emb, background=c['bg']); self._side_emb_img = emb
         for hd in getattr(self, '_side_headings', ()):

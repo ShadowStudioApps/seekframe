@@ -3,6 +3,9 @@
 Every release is on the [Releases](../../releases) page with its `Seekframe-<version>-Setup.exe`. Installed copies update
 themselves: Seekframe shows **Update to vX.Y** when a new release is out.
 
+## 3.58
+- **New app icon.** Windows may keep showing the old one on a shortcut until its icon cache refreshes.
+
 ## 3.57
 - **The optional MCP HTTP mode (`--http`) is removed**: the server opens no network port any more. AI apps start it as a
   command (stdio), as before. If a client was set up with the `http://127.0.0.1:8765/mcp` URL, change it to the command
