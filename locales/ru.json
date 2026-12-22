@@ -436,5 +436,9 @@
   "{0} active": "{0} активных",
   "{0} done": "{0} готово",
   "{0} queued": "{0} в очереди",
-  "Drop scenes here (Ctrl+O)": "Перетащите сцены сюда (Ctrl+O)"
+  "Drop scenes here (Ctrl+O)": "Перетащите сцены сюда (Ctrl+O)",
+  "This project uses network locations that are new to Seekframe:\n\n{0}\n\nConnecting to a network computer can give it your Windows sign-in details. Connect only if you know and trust them.\n\nConnect?": "Этот проект использует сетевые расположения, новые для Seekframe:\n\n{0}\n\nПри подключении сетевой компьютер может получить ваши данные входа в Windows. Подключайтесь, только если знаете его и доверяете ему.\n\nПодключиться?",
+  "Left out (network location not approved):": "Пропущено (сетевое расположение не одобрено):",
+  "thumbnail: {0}": "значок: {0}",
+  "thumbnail not used": "значок не используется"
 }

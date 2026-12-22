@@ -436,5 +436,9 @@
   "{0} active": "{0} قيد التنفيذ",
   "{0} done": "{0} مكتمل",
   "{0} queued": "{0} في الانتظار",
-  "Drop scenes here (Ctrl+O)": "أضف المشاهد هنا (Ctrl+O)"
+  "Drop scenes here (Ctrl+O)": "أضف المشاهد هنا (Ctrl+O)",
+  "This project uses network locations that are new to Seekframe:\n\n{0}\n\nConnecting to a network computer can give it your Windows sign-in details. Connect only if you know and trust them.\n\nConnect?": "هذا المشروع يستخدم مواقع على الشبكة جديدة على Seekframe:\n\n{0}\n\nالاتصال بحاسبة على الشبكة قد يعطيها بيانات دخولك إلى ويندوز. اتصل فقط إذا كنت تعرفها وتثق بها.\n\nهل تريد الاتصال؟",
+  "Left out (network location not approved):": "تُركت خارجاً (موقع الشبكة غير موافق عليه):",
+  "thumbnail: {0}": "الصورة المصغّرة: {0}",
+  "thumbnail not used": "الصورة المصغّرة غير مستخدمة"
 }

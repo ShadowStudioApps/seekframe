@@ -336,14 +336,47 @@ def metadata_for(mp4, candidates=()):
     return None, None
 
 
+# 3.55: metadata.txt can come with someone else's files, and a thumbnail's bytes are sent to YouTube
+def image_type(path):
+    """'image/jpeg' / 'image/png' from the file's first bytes, else None (also when it cannot be read)."""
+    try:
+        with open(path, 'rb') as f: head = f.read(8)
+    except OSError: return None
+    if head[:3] == b'\xff\xd8\xff': return 'image/jpeg'
+    return 'image/png' if head == b'\x89PNG\r\n\x1a\n' else None
+
+
+def _inside(path, roots):
+    p = os.path.normcase(path)
+    for r in roots:
+        try:
+            if os.path.commonpath([p, os.path.normcase(r)]) == os.path.normcase(r): return True
+        except ValueError: pass   # another drive or share
+    return False
+
+
+def metadata_thumbnail(mp4, meta, meta_path=None):
+    """The image THUMBNAIL: names -> (path, None), or (None, why not). Only from the folder of metadata.txt or of the video
+    (or below them) and only a real JPG / PNG. A path elsewhere is refused from its text alone, without looking at it.
+    A thumbnail chosen by the user himself (--thumbnail, the MCP argument) does not go through here."""
+    t = (meta or {}).get('thumbnail')
+    if not t: return None, None
+    base = os.path.dirname(os.path.abspath(meta_path or mp4))
+    p = os.path.abspath(os.path.join(base, t))
+    roots = [base, os.path.dirname(os.path.abspath(mp4))]
+    outside = f'THUMBNAIL: {t} is outside the folder of the video / metadata.txt: not used'
+    if not _inside(p, roots): return None, outside
+    if not os.path.isfile(p): return None, f'thumbnail not found: {p}'
+    if not _inside(os.path.realpath(p), [os.path.realpath(r) for r in roots]): return None, outside   # a link pointing out
+    if not image_type(p): return None, f'THUMBNAIL: {t} is not a JPG or PNG image: not used'
+    return p, None
+
+
 def find_thumbnail(mp4, meta=None, meta_path=None):
     """The image to set as the video's thumbnail, or None: THUMBNAIL: in metadata.txt (relative to that file), else the newest
     <video>_thumb.jpg / _thumb_N.jpg next to the mp4 (Shadow writes it when the scene sets window.THUMBNAIL_T).
     A Short gets one only when its section names THUMBNAIL: (YouTube takes Shorts thumbnails from the video itself)."""
-    t = (meta or {}).get('thumbnail')
-    if t:
-        p = t if os.path.isabs(t) else os.path.join(os.path.dirname(meta_path or mp4), t)
-        return p if os.path.isfile(p) else None
+    if (meta or {}).get('thumbnail'): return metadata_thumbnail(mp4, meta, meta_path)[0]
     base = os.path.splitext(mp4)[0]
     if base.lower().endswith('_shorts'): return None
     folder, name = os.path.split(base)
@@ -425,9 +458,10 @@ def set_thumbnail(video_id, channel_id, image):
     """thumbnails.set for an uploaded video (50 quota units). The youtube.upload scope covers it (no new sign-in).
     Raises YouTubeError (file too big, channel not verified for custom thumbnails, ...)."""
     if not os.path.isfile(image): raise YouTubeError(f'thumbnail not found: {image}')
+    ctype = image_type(image)
+    if not ctype: raise YouTubeError(f'thumbnail is not a JPG or PNG image: {image}')
     size = os.path.getsize(image)
     if size > THUMB_MAX: raise YouTubeError(f'thumbnail is {size / 1048576:.1f} MB; YouTube takes up to 2 MB')
-    ctype = 'image/png' if image.lower().endswith('.png') else 'image/jpeg'
     with open(image, 'rb') as f: data = f.read()
     st, _, body = _req(THUMB_URL + '?' + urllib.parse.urlencode(dict(videoId=video_id)), data=data, method='POST',
                        headers={'Authorization': 'Bearer ' + access_token(channel_id), 'Content-Type': ctype, 'Content-Length': str(size)})
@@ -524,6 +558,10 @@ def prepare(mp4, channel=None, meta=None, privacy='private', candidates=(), over
                       m.get('category') or '10', publish_at=when, ai=m.get('ai'), language=lang)
     img = (thumbnail if isinstance(thumbnail, str) else find_thumbnail(mp4, m, meta_path)) if thumbnail else None
     if isinstance(thumbnail, str) and not os.path.isfile(thumbnail): notes.append(f'thumbnail not found: {thumbnail}'); img = None
+    elif img and not image_type(img): notes.append(f'thumbnail is not a JPG or PNG image: {img}'); img = None
+    if thumbnail and not isinstance(thumbnail, str) and not img:
+        why = metadata_thumbnail(mp4, m, meta_path)[1]
+        if why: notes.append(why)
     if img and os.path.getsize(img) > THUMB_MAX: notes.append(f'thumbnail {os.path.basename(img)} is over 2 MB: YouTube will refuse it')
     if m.get('ai') is None: notes.append('no AI: line: the altered/synthetic content label is not sent')
     srt = (captions if isinstance(captions, str) else find_captions(mp4)) if captions else None

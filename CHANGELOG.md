@@ -3,6 +3,34 @@
 Every release is on the [Releases](../../releases) page with its `Seekframe-<version>-Setup.exe`. Installed copies update
 themselves: Seekframe shows **Update to vX.Y** when a new release is out.
 
+## 3.57
+- **The optional MCP HTTP mode (`--http`) is removed**: the server opens no network port any more. AI apps start it as a
+  command (stdio), as before. If a client was set up with the `http://127.0.0.1:8765/mcp` URL, change it to the command
+  (docs/MCP.md).
+
+## 3.56
+- **Scenes are kept to their own things**: a scene can load asset files from its folder (not documents, hidden files or
+  other HTML files, no folder listing, no link leading outside) and reach only the common library CDNs and Google Fonts.
+  Other servers, other programs on your PC, WebRTC and live data APIs are blocked, and the render says what was refused.
+
+## 3.55
+- **Thumbnails from metadata.txt are confined**: `THUMBNAIL:` may only name a JPG / PNG (checked by its contents) in the
+  folder of metadata.txt or of the video. Anything else is not sent. The YouTube dialog shows, per video, which thumbnail
+  will be attached. A thumbnail you pick yourself (`--thumbnail`, the MCP argument) may be anywhere, but must be an image.
+- Project files: a network path with spaces or quotes around it is recognised as one.
+
+## 3.54
+- **Safer project files**: opening a `.shadow` project that points at a network computer Seekframe has not used now asks
+  first (default No), before anything looks at that place. Without approval the project opens without those paths - also
+  its Save to and song. Your own Save to share, the share the project sits on, mapped drive letters and approved shares
+  are used as before.
+
+## 3.53
+- **MCP security**: the optional HTTP mode (`--http`, off by default) now asks every request for a per-user token
+  (`Authorization: Bearer ...`, see docs/MCP.md) - before, any local account on a shared PC could use it.
+- `shadow_upload` needs the `approval` that `shadow_upload_preview` returns: signed, for exactly that upload (settings and
+  files), 15 minutes, once.
+
 ## 3.52
 - **One queue view**: the film strips now carry everything the table showed (folder, duration, time, audio, episode,
   status, warnings), in a more compact card, so a 10-file batch mostly fits. **Orbit, the separate Table and the view

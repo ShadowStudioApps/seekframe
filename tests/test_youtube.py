@@ -79,15 +79,33 @@ fm, p = yt.metadata_for(full_mp4, [song]); sm, _ = yt.metadata_for(short_mp4, [s
 check('metadata_for: found in the scene folder, full for x.mp4, short for x_shorts.mp4', p and fm['title'].startswith("Don't") and sm['title'].endswith('#shorts'))
 check('metadata_for: nothing -> None', yt.metadata_for(full_mp4)[0] is None)
 check('thumbnail: none next to the video -> None', yt.find_thumbnail(full_mp4) is None)
-thumb1 = os.path.join(out, 'x_thumb.jpg'); open(thumb1, 'wb').write(b'\xff\xd8old')
-thumb2 = os.path.join(out, 'x_thumb_2.jpg'); open(thumb2, 'wb').write(b'\xff\xd8new'); os.utime(thumb1, (1, 1))
-open(os.path.join(out, 'x_shorts_thumb.jpg'), 'wb').write(b'\xff\xd8s')
-cover = os.path.join(song, 'cover.png'); open(cover, 'wb').write(b'\x89PNG')
+thumb1 = os.path.join(out, 'x_thumb.jpg'); open(thumb1, 'wb').write(b'\xff\xd8\xffold')
+thumb2 = os.path.join(out, 'x_thumb_2.jpg'); open(thumb2, 'wb').write(b'\xff\xd8\xffnew'); os.utime(thumb1, (1, 1))
+open(os.path.join(out, 'x_shorts_thumb.jpg'), 'wb').write(b'\xff\xd8\xffs')
+cover = os.path.join(song, 'cover.png'); open(cover, 'wb').write(b'\x89PNG\r\n\x1a\n')
 check('thumbnail: newest <video>_thumb*.jpg next to the mp4; a Short gets none by itself',
       yt.find_thumbnail(full_mp4) == thumb2 and yt.find_thumbnail(short_mp4) is None, (yt.find_thumbnail(full_mp4), yt.find_thumbnail(short_mp4)))
 check('thumbnail: THUMBNAIL: in metadata.txt (relative to it) wins, also for a Short; missing file -> None',
       yt.find_thumbnail(short_mp4, {'thumbnail': 'cover.png'}, os.path.join(song, 'metadata.txt')) == cover
       and yt.find_thumbnail(full_mp4, {'thumbnail': 'gone.jpg'}, os.path.join(song, 'metadata.txt')) is None)
+
+# 3.55: THUMBNAIL: from metadata.txt only inside the media folders and only a real image
+meta_txt = os.path.join(song, 'metadata.txt'); secret = os.path.join(tmp, 'secret.jpg'); open(secret, 'wb').write(b'\xff\xd8\xffsecret')
+text_png = os.path.join(song, 'keys.png'); open(text_png, 'wb').write(b'password=123')
+for bad, why in ((secret, 'outside'), (os.path.join('..', 'secret.jpg'), 'outside'), (r'\\evil.invalid\s\x.jpg', 'outside'), ('keys.png', 'not a JPG or PNG')):
+    got = yt.metadata_thumbnail(full_mp4, {'thumbnail': bad}, meta_txt)
+    check(f'thumbnail (3.55) refused: {bad} ({why})', got[0] is None and why in got[1] and yt.find_thumbnail(full_mp4, {'thumbnail': bad}, meta_txt) is None, got)
+looked = []; real_isfile = os.path.isfile; os.path.isfile = lambda p: (looked.append(p), real_isfile(p))[1]
+try: yt.metadata_thumbnail(full_mp4, {'thumbnail': r'\\evil.invalid\s\x.jpg'}, meta_txt)
+finally: os.path.isfile = real_isfile
+check('thumbnail (3.55): a network path outside the folders is never looked at', looked == [], looked)
+check('thumbnail (3.55): next to the video works too (absolute path)', yt.metadata_thumbnail(full_mp4, {'thumbnail': thumb2}, meta_txt) == (thumb2, None))
+fake_dir = os.path.join(tmp, 'fake_newest'); os.makedirs(fake_dir); v = os.path.join(fake_dir, 'v.mp4'); open(v, 'wb').write(b'x')
+old_ok = os.path.join(fake_dir, 'v_thumb.jpg'); open(old_ok, 'wb').write(b'\xff\xd8\xffold'); os.utime(old_ok, (1, 1))
+newest = os.path.join(fake_dir, 'v_thumb_2.jpg'); open(newest, 'wb').write(b'RIFFxxxxWEBP')
+check('thumbnail (3.55): a newest *_thumb.jpg that is not JPG/PNG is not silently swapped for an older one', yt.find_thumbnail(v) == newest)
+try: yt.set_thumbnail('VID', 'UC_moon', text_png); check('set_thumbnail (3.55) refuses a non-image before sending', False)
+except yt.YouTubeError as e: check('set_thumbnail (3.55) refuses a non-image before sending', 'not a JPG or PNG' in str(e), e)
 
 # ---------------------------------------------------------------- body
 b = yt.video_body('A <b>' + 'x' * 200, 'd>', ['t1', 'two words', 'z' * 600], 'private', False, '10')
@@ -204,7 +222,7 @@ check('upload: metadata from metadata.txt, private, not for kids, AI label, no s
 check('upload: result has the video id + Studio link', r['id'] == 'VID123' and r['studio'].endswith('/VID123/edit') and r['privacy'] == 'private', r)
 check('upload: progress reached 100%', prog and prog[-1] == len(data))
 check('upload: thumbnail set on that video (newest _thumb, jpeg, signed in)', r['thumb'] == 'set' and len(S['thumbs']) == 1
-      and S['thumbs'][0]['video'] == 'VID123' and S['thumbs'][0]['body'] == b'\xff\xd8new' and S['thumbs'][0]['ctype'] == 'image/jpeg'
+      and S['thumbs'][0]['video'] == 'VID123' and S['thumbs'][0]['body'] == b'\xff\xd8\xffnew' and S['thumbs'][0]['ctype'] == 'image/jpeg'
       and S['thumbs'][0]['auth'] == 'Bearer AT2', (r.get('thumb'), S['thumbs']))
 
 def again(**kw):
@@ -223,7 +241,7 @@ S['thumb_403'] = True; r = again()
 check('upload: thumbnail refused (unverified channel) -> video still uploaded, thumb says why', r['id'] == 'VID123'
       and r['thumb'].startswith('error') and 'verif' in r['thumb'], r.get('thumb'))
 S['thumb_403'] = False
-big = os.path.join(out, 'big.jpg'); open(big, 'wb').write(b'\xff' * (yt.THUMB_MAX + 1))
+big = os.path.join(out, 'big.jpg'); open(big, 'wb').write(b'\xff\xd8\xff' + b'\0' * yt.THUMB_MAX)
 try: yt.set_thumbnail('VID123', 'UC_moon', big); check('thumbnail over 2 MB refused before sending', False)
 except yt.YouTubeError as e: check('thumbnail over 2 MB refused before sending', '2 MB' in str(e), e)
 
@@ -296,6 +314,7 @@ t = yt.load_tokens(); t['UC_moon'].update(refresh_token='RT1', expires=0); yt.sa
 sys.path.insert(0, os.path.join(ROOT, 'tools')); import time as _time
 import mcp_server as ms
 check('mcp: same youtube module as the test (fake Google applies)', ms.yt is yt)
+os.environ['SHADOW_MCP_DIR'] = tmp   # 3.53: approval secret and used list in the temp folder, never the real profile
 S['received'] = bytearray(); S['thumbs'] = []; S['meta'] = None
 pv = ms.upload_settings(full_mp4, scene=os.path.join(song, 'x.html'))['view']
 check('mcp preview: metadata.txt next to the scene, title, AI label, thumbnail, private, nothing sent',
@@ -322,6 +341,34 @@ check('mcp upload: done, the whole file, the previewed body (title, AI, publishA
       and snap['thumbnail'] == 'set' and snap['studio'].endswith('/VID123/edit') and snap['scheduled_utc'] == '2030-01-02T05:00:00Z', snap)
 S['received'] = bytearray(); u2 = ms.Upload(s_['view'], s_['args']); u2.cancel.set(); u2.thread.join(30)
 check('mcp upload cancel -> state cancelled, error says cancelled', u2.snapshot()['state'] == 'cancelled' and 'cancel' in u2.snapshot()['error'], u2.snapshot())
+# 3.53: shadow_upload only with the approval of a preview of exactly the same upload, through the real tools
+import asyncio as _aio
+server = ms.build_server()
+def tool(name, **a):
+    res = _aio.run(server.call_tool(name, a))
+    content = getattr(res, 'content', None) or (res[0] if isinstance(res, tuple) else res)
+    return json.loads(content[0].text)
+def started(r):
+    if r.get('upload_id'): ms.UPLOADS[r['upload_id']].thread.join(60)
+    return r
+same = dict(video=full_mp4, scene=os.path.join(song, 'x.html'), publish='2030-01-02 05:00 UTC')
+S['received'] = bytearray(); S['meta'] = None
+ok_ = tool('shadow_upload_preview', **same)['approval']
+for label, r, why in (('no approval', started(tool('shadow_upload', **same)), 'no approval'),
+                      ('a made-up approval', started(tool('shadow_upload', **same, approval='9999999999.abc')), 'different upload'),
+                      ('changed privacy', started(tool('shadow_upload', **same, approval=ok_, privacy='public')), 'different upload'),
+                      ('an expired approval', started(tool('shadow_upload', **same, approval=ms.make_approval(ms.upload_settings(**same), now=_time.time() - 3600))), 'expired')):
+    check(f'mcp upload (3.53) refused: {label}', not r.get('started') and why in r.get('error', ''), r)
+check('mcp upload (3.53): the refused calls sent nothing', S['meta'] is None and not S['received'])
+r = started(tool('shadow_upload', **same, approval=ok_))
+check('mcp upload (3.53): the previewed upload with its approval starts and finishes', r.get('started') is True
+      and ms.UPLOADS[r['upload_id']].state == 'done' and bytes(S['received']) == data, r)
+r = started(tool('shadow_upload', **same, approval=ok_))
+check('mcp upload (3.53): the same approval does not work twice', not r.get('started') and 'already used' in r.get('error', ''), r)
+ok2 = tool('shadow_upload_preview', **same)['approval']; os.utime(full_mp4, (_time.time(), _time.time() + 5))
+r = started(tool('shadow_upload', **same, approval=ok2))
+check('mcp upload (3.53): the video file changed after the preview -> refused', not r.get('started') and 'different upload' in r.get('error', ''), r)
+del os.environ['SHADOW_MCP_DIR']
 import assistant as A
 check('assistant: preview/progress/cancel/channels pre-approved, shadow_upload only by "Allow once"',
       {'mcp__shadow__shadow_upload_preview', 'mcp__shadow__shadow_youtube', 'mcp__shadow__shadow_upload_progress'} <= set(A.SAFE_TOOLS)
@@ -369,14 +416,22 @@ try:
     n = len(calls); d.start(wait=True); a.update()
     check('dialog: a second Upload does not upload the same videos again', len(calls) == n)
     check('dialog (3.38): captions + playlist on by default and passed to the upload', all(c['captions'] is True and c['playlist'] is True for c in calls), calls)
-    check('dialog (3.38): Extras column shows the language (en when no LANGUAGE:)', d.tree.set(d.items[0]['iid'], 'extras') == 'en', d.tree.set(d.items[0]['iid'], 'extras'))
+    check('dialog (3.38): Extras column shows the language (en when no LANGUAGE:)', d.tree.set(d.items[0]['iid'], 'extras') == 'en · thumbnail: x_thumb_2.jpg', d.tree.set(d.items[0]['iid'], 'extras'))
     open(os.path.splitext(full_mp4)[0] + '.srt', 'w').write('1\n00:00:00,000 --> 00:00:01,000\nx\n')
     d.items[0]['meta'] = dict(d.items[0]['meta'], playlist='Moon Songs')
     d.tree.set(d.items[0]['iid'], 'extras', d.extras_text(d.items[0]))
-    check('dialog (3.38): Extras shows captions (<video>.srt) and the playlist', d.tree.set(d.items[0]['iid'], 'extras') == 'en · captions · playlist: Moon Songs',
+    check('dialog (3.38): Extras shows captions (<video>.srt) and the playlist', d.tree.set(d.items[0]['iid'], 'extras') == 'en · captions · playlist: Moon Songs · thumbnail: x_thumb_2.jpg',
           d.tree.set(d.items[0]['iid'], 'extras'))
     check('dialog (3.40): the Short row shows its Arabic captions', 'Arabic captions' in d.extras_text(d.items[1]), d.extras_text(d.items[1]))
     check('dialog (3.40): Upload captions covers both tracks (captions_ar passed)', all(c.get('captions_ar') is True for c in calls), calls)
+    sh_thumb = os.path.join(out, 'x_shorts_thumb.jpg')
+    d.tree.selection_set(d.items[0]['iid']); d.show_source()
+    check('dialog (3.55): the row and the status line show the thumbnail that will be sent', 'thumbnail: ' in d.extras_text(d.items[0])
+          and 'thumbnail: ' in d.msg.cget('text'), (d.extras_text(d.items[0]), d.msg.cget('text')))
+    d.items[0]['meta'] = dict(d.items[0]['meta'], thumbnail=secret); d.show_source()
+    check('dialog (3.55): a thumbnail outside the folders shows as not used, with why', 'thumbnail not used' in d.extras_text(d.items[0])
+          and 'outside' in d.msg.cget('text'), (d.extras_text(d.items[0]), d.msg.cget('text')))
+    d.items[0]['meta'] = dict(d.items[0]['meta'], thumbnail='')
     check('dialog (3.38): a channel signed in before 3.38 gets the "sign in again" note', d.scope_note() and 'Sign in again' in d.msg.cget('text'), d.msg.cget('text'))
     t = yt.load_tokens(); t['UC_moon']['scopes'] = list(yt.SCOPES); yt.save_tokens(t)
     d.msg.config(text=''); check('dialog (3.38): no note once signed in with the new permission', not d.scope_note() and d.msg.cget('text') == '')

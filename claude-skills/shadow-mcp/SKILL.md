@@ -26,7 +26,7 @@ all, the server is not connected: say so and point to `docs/MCP.md` (do not chan
 | A finished video + a song -> music video (3.18) | `shadow_video_look(video, song)` -> LOOK at the sheet + motion / cuts / loop point / chorus / plan; then `shadow_video_song(video, song, mode, song_start, loop_end)` (-1 = the plan's), follow with `shadow_video_song_progress(job_id, wait_seconds=50)` |
 | Which YouTube channels are signed in | `shadow_youtube` (Seekframe 3.14+) |
 | What an upload would send | `shadow_upload_preview(video, scene=..., ...)` - sends nothing |
-| Upload to YouTube | `shadow_upload(same arguments)` -> upload_id, then `shadow_upload_progress(upload_id, wait_seconds=50)` |
+| Upload to YouTube | `shadow_upload(same arguments, approval=<from the preview>)` -> upload_id, then `shadow_upload_progress(upload_id, wait_seconds=50)` |
 | Stop an upload | `shadow_upload_cancel(upload_id)` |
 
 Uploading publishes to the user's channel: ALWAYS call `shadow_upload_preview` first, show the channel, title, privacy,

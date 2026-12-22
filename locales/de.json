@@ -436,5 +436,9 @@
   "{0} active": "{0} aktiv",
   "{0} done": "{0} fertig",
   "{0} queued": "{0} in Warteschlange",
-  "Drop scenes here (Ctrl+O)": "Szenen hier ablegen (Ctrl+O)"
+  "Drop scenes here (Ctrl+O)": "Szenen hier ablegen (Ctrl+O)",
+  "This project uses network locations that are new to Seekframe:\n\n{0}\n\nConnecting to a network computer can give it your Windows sign-in details. Connect only if you know and trust them.\n\nConnect?": "Dieses Projekt nutzt Netzwerkorte, die neu für Seekframe sind:\n\n{0}\n\nEin Computer im Netzwerk kann beim Verbinden Ihre Windows-Anmeldedaten erhalten. Verbinden Sie nur, wenn Sie ihn kennen und ihm vertrauen.\n\nVerbinden?",
+  "Left out (network location not approved):": "Ausgelassen (Netzwerkort nicht genehmigt):",
+  "thumbnail: {0}": "Vorschaubild: {0}",
+  "thumbnail not used": "Vorschaubild nicht verwendet"
 }

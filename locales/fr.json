@@ -436,5 +436,9 @@
   "{0} active": "{0} actif(s)",
   "{0} done": "{0} terminé(s)",
   "{0} queued": "{0} en attente",
-  "Drop scenes here (Ctrl+O)": "Déposez des scènes ici (Ctrl+O)"
+  "Drop scenes here (Ctrl+O)": "Déposez des scènes ici (Ctrl+O)",
+  "This project uses network locations that are new to Seekframe:\n\n{0}\n\nConnecting to a network computer can give it your Windows sign-in details. Connect only if you know and trust them.\n\nConnect?": "Ce projet utilise des emplacements réseau nouveaux pour Seekframe :\n\n{0}\n\nSe connecter à un ordinateur du réseau peut lui transmettre vos identifiants Windows. Connectez-vous seulement si vous le connaissez et lui faites confiance.\n\nSe connecter ?",
+  "Left out (network location not approved):": "Ignoré (emplacement réseau non approuvé) :",
+  "thumbnail: {0}": "miniature : {0}",
+  "thumbnail not used": "miniature non utilisée"
 }

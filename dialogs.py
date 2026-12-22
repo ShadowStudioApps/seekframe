@@ -114,6 +114,10 @@ class YouTubeDialog:
         parts = [m.get('language') or 'en'] + ([tr('captions')] if self.ytm.find_captions(it['mp4']) else []) \
                 + ([tr('Arabic captions')] if self.ytm.find_captions_ar(it['mp4']) else [])
         if m.get('playlist'): parts.append(tr('playlist: {0}', m['playlist']))
+        if m.get('thumbnail') or self.ytm.find_thumbnail(it['mp4'], m, it['src']):   # 3.55: what will be attached, before Upload
+            img = self.ytm.find_thumbnail(it['mp4'], m, it['src'])
+            if img and not self.ytm.image_type(img): img = None
+            parts.append(tr('thumbnail: {0}', os.path.basename(img)) if img else tr('thumbnail not used'))
         return ' · '.join(parts)
 
     def scope_note(self):
@@ -128,8 +132,14 @@ class YouTubeDialog:
     def show_source(self):
         """Status line for the selected row: which metadata.txt its upload will use."""
         sel = set(self.tree.selection()); it = next((i for i in self.items if i['iid'] in sel), None)
-        if it: self.msg.config(text=f"metadata: {it['src']}" if it['src'] else 'no metadata.txt next to this video'
-                               + (f" or its scene ({os.path.basename(it['scene'])})" if it['scene'] else ' (and no queued scene makes it)'))
+        if not it: return
+        text = (f"metadata: {it['src']}" if it['src'] else 'no metadata.txt next to this video'
+                + (f" or its scene ({os.path.basename(it['scene'])})" if it['scene'] else ' (and no queued scene makes it)'))
+        img = self.ytm.find_thumbnail(it['mp4'], it['meta'], it['src'])   # 3.55: the file that will be sent, or why none
+        why = None if img else self.ytm.metadata_thumbnail(it['mp4'], it['meta'], it['src'])[1]
+        if img and not self.ytm.image_type(img): img, why = None, f'thumbnail is not a JPG or PNG image: {img}'
+        if img or why: text += '\n' + (tr('thumbnail: {0}', img) if img else why)
+        self.msg.config(text=text)
 
     @staticmethod
     def when_text(meta):

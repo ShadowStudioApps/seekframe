@@ -436,5 +436,9 @@
   "{0} active": "{0} 进行中",
   "{0} done": "{0} 已完成",
   "{0} queued": "{0} 等待中",
-  "Drop scenes here (Ctrl+O)": "将场景拖到这里（Ctrl+O）"
+  "Drop scenes here (Ctrl+O)": "将场景拖到这里（Ctrl+O）",
+  "This project uses network locations that are new to Seekframe:\n\n{0}\n\nConnecting to a network computer can give it your Windows sign-in details. Connect only if you know and trust them.\n\nConnect?": "此项目使用了 Seekframe 从未使用过的网络位置：\n\n{0}\n\n连接网络计算机可能会把你的 Windows 登录信息交给它。仅在你认识并信任它时连接。\n\n是否连接？",
+  "Left out (network location not approved):": "已忽略（网络位置未获批准）：",
+  "thumbnail: {0}": "缩略图：{0}",
+  "thumbnail not used": "缩略图未使用"
 }

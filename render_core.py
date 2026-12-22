@@ -1,5 +1,5 @@
 """Shadow rendering engine: HTML scene -> frames -> audio -> MP4. No GUI code here."""
-VERSION = "3.52"
+VERSION = "3.57"
 CAPTIONS_WEBGL = 'captions not supported (WebGL): the voice is added, the word captions are not drawn.'
 import base64, collections, functools, urllib.parse, http.server, os, shutil, subprocess, sys, tempfile, threading, time, wave
 
@@ -399,6 +399,66 @@ def _part_path(out_mp4):
     root, ext = os.path.splitext(os.path.abspath(out_mp4))
     return f'{root}.part{ext or ".mp4"}'
 
+# 3.56: a scene is a program. It gets the asset files of its own folder and the usual library / font CDNs, nothing else.
+SCENE_HOST = 'scene.localhost'   # the page's address inside the render browser, mapped to this render's own server
+SCENE_CDNS = ('cdn.jsdelivr.net', 'unpkg.com', 'cdnjs.cloudflare.com', 'esm.sh', 'ajax.googleapis.com',
+              'fonts.googleapis.com', 'fonts.gstatic.com')
+SCENE_TYPES = frozenset('''js mjs cjs css json wasm png jpg jpeg gif webp avif bmp svg ico woff woff2 ttf otf
+    mp3 wav m4a ogg flac aac opus mp4 webm mov m4v glb gltf bin obj mtl fbx stl ply dae ktx2 ktx basis drc hdr exr
+    glsl vert frag csv srt vtt'''.split())
+# WebRTC sends packets past the host rules in Chrome / Edge (measured), so scenes do not get it
+SCENE_LOCK_JS = '''(()=>{for(const n of ['RTCPeerConnection','webkitRTCPeerConnection','RTCIceTransport','RTCDtlsTransport',
+'RTCSctpTransport','RTCDataChannel','WebTransport']){try{Object.defineProperty(window,n,{value:undefined,writable:false,configurable:false})}catch(e){}}})()'''
+
+def scene_browser_args(port, extra=()):
+    '''Chrome switches for a page that runs scene code: every name and address but the scene server and SCENE_CDNS is
+    unresolvable (also other programs listening on this PC). No system proxy, or the proxy would resolve for the page.'''
+    rules = ', '.join([f'MAP {SCENE_HOST} 127.0.0.1:{port}', 'MAP * ~NOTFOUND', *(f'EXCLUDE {h}' for h in SCENE_CDNS)])
+    return ['--host-resolver-rules=' + rules, '--no-proxy-server', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp', *extra]
+
+def scene_url(page, query):
+    return f'http://{SCENE_HOST}/{urllib.parse.quote(page)}?{query}'
+
+class SceneHandler(http.server.SimpleHTTPRequestHandler):
+    '''Static files for one scene: the scene page itself, and asset files (SCENE_TYPES) inside its folder. No directory
+    listings, no hidden files or folders, no link that leads outside. Refused names go into `refused`.'''
+    def __init__(self, *a, page='', refused=None, **k):
+        self.scene_page, self.refused = page, refused
+        super().__init__(*a, **k)
+    def log_message(self, *a, **k): pass
+    def allowed(self):
+        rel = urllib.parse.unquote(self.path.split('?', 1)[0].split('#', 1)[0]).lstrip('/')
+        if rel == self.scene_page: return True   # also a hidden .shadow_narr_* / .shadow_fix_* copy
+        if ':' in rel or '\\' in rel: return False
+        try:
+            root = os.path.realpath(self.directory); real = os.path.realpath(self.translate_path(self.path))
+            inside = os.path.relpath(real, root)
+        except (OSError, ValueError): return False
+        parts = inside.split(os.sep)
+        if any(p.startswith('.') for p in parts) or not os.path.isfile(real): return False   # '..' starts with '.' too
+        return os.path.splitext(real)[1][1:].lower() in SCENE_TYPES
+    def send_head(self):   # GET and HEAD
+        if self.allowed(): return super().send_head()
+        rel = urllib.parse.unquote(self.path.split('?', 1)[0]).lstrip('/')
+        if self.refused is not None and rel != 'favicon.ico' and rel not in self.refused and os.path.exists(self.translate_path(self.path)):
+            self.refused.append(rel)   # a file that is simply missing is not reported as refused
+        self.send_error(404); return None
+
+def watch_network(page, blocked):
+    '''Collect the hosts a scene page was not allowed to reach.'''
+    def failed(req):
+        u = urllib.parse.urlsplit(req.url)
+        if u.scheme in ('http', 'https', 'ws', 'wss') and u.hostname not in (SCENE_HOST, *SCENE_CDNS) and u.netloc not in blocked:
+            blocked.append(u.netloc)
+    page.on('requestfailed', failed)
+
+def scene_blocks(blocked, refused):
+    '''One line saying what a scene asked for and did not get, '' when nothing.'''
+    out = []
+    if blocked: out.append('network access blocked: ' + ', '.join(blocked[:5]))
+    if refused: out.append('files not served: ' + ', '.join(refused[:5]))
+    return '; '.join(out)
+
 def render(html_path, out_mp4, preset, fps=30, progress=lambda *_: None, cancel=None, max_frames=None, channel='auto', extra_args=(), vertical=False, sound='generated', audio_file=None, info=None, capture='png', lufs=None, workers='auto'):
     """progress(stage, done, total[, eta]); stages in order: load, audio, frames, encode, done. cancel: threading.Event.
     sound: 'generated' | 'none' | 'file' (audio_file). capture: 'png' (lossless, default) | 'jpeg' (Fast capture).
@@ -421,9 +481,9 @@ def render(html_path, out_mp4, preset, fps=30, progress=lambda *_: None, cancel=
     tmp = tempfile.mkdtemp(prefix=TEMP_PREFIXES[0]); mark_temp_owner(tmp)
     part = _part_path(out_mp4); proc = None
     sink = _FrameSink(); sound_sink = _AudioSink(cancel)
-    class Q(http.server.SimpleHTTPRequestHandler):
+    blocked, refused = [], []
+    class Q(SceneHandler):
         protocol_version = 'HTTP/1.1'   # keep-alive: a few connections for thousands of frame POSTs (no port exhaustion)
-        def log_message(self, *a, **k): pass
         def do_POST(self):
             n = int(self.headers.get('Content-Length') or 0); data = self.rfile.read(n)
             to = {sink.path: (sink, 'X-Frame'), sound_sink.path: (sound_sink, 'X-Chunk')}.get(self.path)
@@ -437,26 +497,28 @@ def render(html_path, out_mp4, preset, fps=30, progress=lambda *_: None, cancel=
         request_queue_size = 64; daemon_threads = True
         def handle_error(self, request, client_address):   # the browser closing a connection at the end / on cancel is normal
             if not isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError)): super().handle_error(request, client_address)
-    srv = S(('127.0.0.1', 0), functools.partial(Q, directory=d))
+    srv = S(('127.0.0.1', 0), functools.partial(Q, directory=d, page=page, refused=refused))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     port = srv.server_address[1]
     try:
         with sync_playwright() as p:
-            kw = dict(args=['--ignore-gpu-blocklist', '--enable-gpu-rasterization', '--js-flags=--expose-gc', *extra_args])
+            kw = dict(args=scene_browser_args(port, ['--ignore-gpu-blocklist', '--enable-gpu-rasterization', '--js-flags=--expose-gc', *extra_args]))
             channel = resolve_channel(channel)
             if channel: kw['channel'] = channel
             if info is not None: info['browser'] = browser_name(channel) if channel else 'bundled Chromium'
             b = p.chromium.launch(**kw)
             pg = b.new_page(viewport={'width': 1280, 'height': 720})
             pg.add_init_script(RENDER_INIT_JS)   # same Math.random / Date in every copy of the scene
+            pg.add_init_script(SCENE_LOCK_JS); watch_network(pg, blocked)
             errs = []
             pg.on('pageerror', lambda e: errs.append(str(e)))
             progress('load', 0, 1)
-            pg.goto(f'http://127.0.0.1:{port}/{urllib.parse.quote(page)}?render=1&s={samples}&w={cw}&h={ch}')
+            pg.goto(scene_url(page, f'render=1&s={samples}&w={cw}&h={ch}'))
             try:
                 pg.wait_for_function('window.__ready===true', timeout=READY_TIMEOUT_MS)
             except Exception:
                 why = (' Page errors: ' + ' | '.join(errs[:2])) if errs else ' No page errors: check that the scene sets window.__ready = true at the end of loading.'
+                if scene_blocks(blocked, refused): why += f' Seekframe did not give the scene: {scene_blocks(blocked, refused)}.'
                 raise RuntimeError(f'The scene did not load: window.__ready was not true after {READY_TIMEOUT_MS // 1000} s.' + why)
             bad = runtime_problems(pg.evaluate("""(()=>{const c=document.getElementById('c');
                 return {seek: typeof window.seek, dur: window.DURATION === undefined ? null : window.DURATION, canvas: c ? c.tagName : null}})()"""))
@@ -533,9 +595,9 @@ def render(html_path, out_mp4, preset, fps=30, progress=lambda *_: None, cancel=
                 pages = [pg]
                 for _ in range(nw - 1):   # more copies of the scene, each in its own renderer process (own browser context)
                     px = b.new_context(viewport={'width': 1280, 'height': 720}).new_page()
-                    px.add_init_script(RENDER_INIT_JS)
+                    px.add_init_script(RENDER_INIT_JS); px.add_init_script(SCENE_LOCK_JS); watch_network(px, blocked)
                     px.on('pageerror', lambda e: errs.append(str(e)))
-                    px.goto(f'http://127.0.0.1:{port}/{urllib.parse.quote(page)}?render=1&s={samples}&w={cw}&h={ch}')
+                    px.goto(scene_url(page, f'render=1&s={samples}&w={cw}&h={ch}'))
                     px.wait_for_function('window.__ready===true', timeout=READY_TIMEOUT_MS)
                     pages.append(px)
                 mime, q = ('image/png', None) if capture == 'png' else ('image/jpeg', 0.98)
@@ -565,6 +627,7 @@ def render(html_path, out_mp4, preset, fps=30, progress=lambda *_: None, cancel=
                     time.sleep(0.02)
                 sink.stop()
             b.close()
+        if scene_blocks(blocked, refused) and info is not None: info.setdefault('warnings', []).append('The scene asked for more than it may use - ' + scene_blocks(blocked, refused))
         progress('encode', 0, 1)   # only the last frames are left to encode
         try: proc.stdin.close()
         except OSError: pass   # ffmpeg already stopped: its exit code below says why

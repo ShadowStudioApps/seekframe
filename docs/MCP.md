@@ -2,7 +2,7 @@
 
 `tools/mcp_server.py` lets Claude (Claude Code, Claude Desktop, any MCP client) use Seekframe directly: render scenes or whole
 folders, follow progress, cancel, run check_frames, read QC reports, list outputs. Local and free: stdio transport (an optional
-HTTP mode listens on 127.0.0.1 only), no API keys. Works with Claude and other MCP clients (see *Other AI clients*). It does not need the Seekframe window open. It renders with the GUI queue's own function (`app.render_scene`, which
+no network port), no API keys. Works with Claude and other MCP clients (see *Other AI clients*). It does not need the Seekframe window open. It renders with the GUI queue's own function (`app.render_scene`, which
 `App._run_one` also calls), so the output files, folders, QC reports and warnings are the same as the GUI's.
 
 Requirements: a copy of this repository (the source, not only the installed Seekframe.exe - the server does not run inside
@@ -47,7 +47,7 @@ the snippets below go into it. The paths and key names come from each client's o
 | Client | Status |
 |--------|--------|
 | Claude Code | tested (`claude mcp list` → Connected; tools used in real sessions and by the Assistant panel) |
-| Gemini CLI 0.68 | tested: `gemini mcp list` → `✓ shadow ... (stdio) - Connected`, and over the HTTP mode below `(http) - Connected` |
+| Gemini CLI 0.68 | tested: `gemini mcp list` → `✓ shadow ... (stdio) - Connected` |
 | Claude Desktop | not tested in the app (config format from the official MCP docs) |
 | Cursor | not tested (not installed here) |
 | VS Code (GitHub Copilot agent mode) | not tested (not installed here) |
@@ -87,26 +87,11 @@ so run `gemini trust` in your working folder first (measured: before that, `shad
 ```
 
 **ChatGPT**: ChatGPT only connects to *remote* MCP servers: a URL that OpenAI's servers can reach over the internet
-(developer mode: *Add custom MCP server*, using SSE or streaming HTTP). It cannot start a local program, and it cannot
-reach `localhost` on your PC. To use Seekframe from ChatGPT you would have to publish the HTTP mode on the internet
-(a tunnel). Then anyone with the URL could render and read files through Seekframe on your PC. Seekframe does not support
-that and this guide does not cover it.
+(developer mode: *Add custom MCP server*, using SSE or streaming HTTP). It cannot start a local program, so it cannot
+use Seekframe.
 
-## Optional local HTTP mode
-Some clients prefer a URL to a command. The server can also speak MCP over streamable HTTP. This mode is **off by
-default**: it runs only when you start it yourself, and it listens on `127.0.0.1` only. Other PCs and the internet cannot
-reach it. Requests whose `Host` is not `127.0.0.1` / `localhost` are refused (protection against DNS rebinding from web
-pages).
-```powershell
-python C:\Seekframe\tools\mcp_server.py --http --port 8765
-```
-The URL is `http://127.0.0.1:8765/mcp`. Keep that terminal open while the client uses it, and press Ctrl+C to stop.
-- Gemini CLI (tested): `{ "mcpServers": { "shadow": { "httpUrl": "http://127.0.0.1:8765/mcp" } } }`
-- Cursor (not tested): `{ "mcpServers": { "shadow": { "url": "http://127.0.0.1:8765/mcp" } } }`
-- VS Code (not tested): `{ "mcpServers": { "shadow": { "type": "http", "url": "http://127.0.0.1:8765/mcp", "tools": ["*"] } } }`
-
-With stdio, a render lives as long as the client keeps the server running. In HTTP mode it lives as long as that terminal
-stays open, so jobs survive a client restart.
+There is no HTTP / URL mode (removed in 3.57): the server opens no network port. A client has to be able to start a local
+command. A render lives as long as the client keeps the server running.
 
 ## Tools
 | Tool | What |
@@ -124,7 +109,7 @@ stays open, so jobs survive a client restart.
 | `shadow_video_song(video, song, mode, song_start, loop_end, out_dir, folder)` | renders it like the queue (Music folder, QC, thumbnail); `mode auto|chorus|loop|trim|as_is`, `-1` = the plan's value; follow with `shadow_video_song_progress(job_id, wait_seconds=50)` |
 | `shadow_youtube` | signed-in YouTube channels, whether the OAuth client file is there (setup: [YOUTUBE.md](YOUTUBE.md)) |
 | `shadow_upload_preview(video, channel, privacy, ai, thumbnail, publish, meta, scene)` | what an upload WOULD send (title, description, tags, privacy, AI label, publish time UTC, thumbnail, notes); sends nothing |
-| `shadow_upload(same arguments)` | uploads in the background, returns `upload_id`. Only after the owner approved the preview. Private by default |
+| `shadow_upload(same arguments, approval)` | uploads in the background, returns `upload_id`. Only after the owner approved the preview. `approval` comes from that preview: signed by the server, for exactly that upload, 15 minutes, once (it proves the preview matches, not that a person said yes - that is the client's permission prompt). Private by default |
 | `shadow_upload_progress(upload_id, wait_seconds)` | percent; when done the video link, Studio link, privacy, scheduled time, thumbnail result |
 | `shadow_upload_cancel(upload_id)` | stops after the current 8 MB chunk; nothing is published |
 
@@ -146,5 +131,5 @@ The channel is signed in once by the owner in the Seekframe window (YouTube... -
 - MCP clients start the server with a cut-down environment (no `PROGRAMFILES`). The server puts back the standard Windows
   folders, otherwise Chrome is not found (measured: `Missing: chrome`).
 - Logs go to `~/shadow.log` (`SHADOW_LOG` env overrides it, used by the tests). Nothing is printed to stdout (the MCP channel).
-- Test: `python tests/test_mcp_server.py` (fixtures only; includes a real stdio session, the HTTP mode (M7) and, if Chrome
+- Test: `python tests/test_mcp_server.py` (fixtures only; includes a real stdio session, the refused `--http` (M7) and, if Chrome
   is installed, a real draft render).

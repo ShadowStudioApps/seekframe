@@ -436,5 +436,9 @@
   "{0} active": "{0} 実行中",
   "{0} done": "{0} 完了",
   "{0} queued": "{0} 待機中",
-  "Drop scenes here (Ctrl+O)": "ここにシーンをドロップ (Ctrl+O)"
+  "Drop scenes here (Ctrl+O)": "ここにシーンをドロップ (Ctrl+O)",
+  "This project uses network locations that are new to Seekframe:\n\n{0}\n\nConnecting to a network computer can give it your Windows sign-in details. Connect only if you know and trust them.\n\nConnect?": "このプロジェクトは Seekframe で使ったことのないネットワーク上の場所を使います:\n\n{0}\n\nネットワーク上のコンピューターに接続すると、Windows のサインイン情報が渡る可能性があります。知っていて信頼できる場合のみ接続してください。\n\n接続しますか？",
+  "Left out (network location not approved):": "除外（ネットワーク上の場所が未承認）:",
+  "thumbnail: {0}": "サムネイル: {0}",
+  "thumbnail not used": "サムネイル未使用"
 }

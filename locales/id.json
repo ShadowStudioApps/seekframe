@@ -436,5 +436,9 @@
   "{0} active": "{0} aktif",
   "{0} done": "{0} selesai",
   "{0} queued": "{0} antre",
-  "Drop scenes here (Ctrl+O)": "Letakkan adegan di sini (Ctrl+O)"
+  "Drop scenes here (Ctrl+O)": "Letakkan adegan di sini (Ctrl+O)",
+  "This project uses network locations that are new to Seekframe:\n\n{0}\n\nConnecting to a network computer can give it your Windows sign-in details. Connect only if you know and trust them.\n\nConnect?": "Proyek ini memakai lokasi jaringan yang baru bagi Seekframe:\n\n{0}\n\nMenghubungkan ke komputer jaringan dapat memberinya data masuk Windows Anda. Hubungkan hanya jika Anda mengenal dan memercayainya.\n\nHubungkan?",
+  "Left out (network location not approved):": "Dilewati (lokasi jaringan tidak disetujui):",
+  "thumbnail: {0}": "thumbnail: {0}",
+  "thumbnail not used": "thumbnail tidak dipakai"
 }

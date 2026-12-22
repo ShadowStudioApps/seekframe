@@ -436,5 +436,9 @@
   "{0} active": "{0} सक्रिय",
   "{0} done": "{0} पूर्ण",
   "{0} queued": "{0} कतार में",
-  "Drop scenes here (Ctrl+O)": "सीन यहाँ डालें (Ctrl+O)"
+  "Drop scenes here (Ctrl+O)": "सीन यहाँ डालें (Ctrl+O)",
+  "This project uses network locations that are new to Seekframe:\n\n{0}\n\nConnecting to a network computer can give it your Windows sign-in details. Connect only if you know and trust them.\n\nConnect?": "यह प्रोजेक्ट ऐसे नेटवर्क स्थान इस्तेमाल करता है जो Seekframe के लिए नए हैं:\n\n{0}\n\nनेटवर्क कंप्यूटर से जुड़ने पर उसे आपका Windows साइन-इन विवरण मिल सकता है। तभी जुड़ें जब आप उसे जानते और उस पर भरोसा करते हों।\n\nजुड़ें?",
+  "Left out (network location not approved):": "छोड़े गए (नेटवर्क स्थान स्वीकृत नहीं):",
+  "thumbnail: {0}": "थंबनेल: {0}",
+  "thumbnail not used": "थंबनेल इस्तेमाल नहीं"
 }

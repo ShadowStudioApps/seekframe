@@ -4,6 +4,7 @@ Everything in a temp folder (scenes copied from tests/fixtures, never scenes/). 
   P2 GUI Save project -> Clear + change options -> Open project: same scenes in order, narration, options, window title
   P3 the project folder moved elsewhere still opens (relative paths); a missing scene is listed, the rest opens
   P4 open with scenes already in the list: Cancel = nothing, No = add, Yes = replace; dropping a .shadow file opens it
+  P7 (3.54) a project naming a new network share asks first; No = that place is never looked at (.invalid hosts only)
 Usage: python tests/test_project.py     exit 0 = all PASS"""
 import json, os, shutil, subprocess, sys, tempfile
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
@@ -107,6 +108,62 @@ try:
     finally: app.CFG = real_cfg
 except Exception as e:
     import traceback; traceback.print_exc(); check('P GUI test ran', False, e)
+
+# ---------------------------------------------------------------- P7 (3.54) network paths in a project
+# .invalid hosts can never resolve; every filesystem look at a \\ path is recorded while the project is opened
+import builtins, projects
+NET = r'\\evil.invalid\share'; NAS = r'\\mynas.invalid\videos'
+probes = []
+def watch(mod, name):
+    real = getattr(mod, name)
+    def f(x='.', *args, **kw):
+        if isinstance(x, str) and x.replace('/', '\\').startswith('\\\\'):
+            probes.append((name, x))
+            if name in ('isfile', 'exists', 'isdir'): return False
+            raise FileNotFoundError(x)
+        return real(x, *args, **kw)
+    setattr(mod, name, f); return (mod, name, real)
+check('P7 network_root: UNC, //, \\\\?\\UNC, WebDAV are network; drive letters and \\\\?\\C: are local; device paths refused',
+      [projects.network_root(x) for x in (r'\\H.invalid\S\a.html', '//h.invalid/s/a', r'\\?\UNC\h.invalid\s\a', r'\\h.invalid@SSL\dav\a',
+       r'C:\a', r'Z:\a', 'a\\b', r'\\?\C:\a', r'\\.\PhysicalDrive0', r'\\?\GLOBALROOT\Device\x', r'\??\UNC\h\s')]
+      == [r'\\h.invalid\s'] * 3 + [r'\\h.invalid@ssl\dav'] + [None] * 4 + ['device'] * 3)
+check('P7 (3.55) spaces / quotes around a network path do not hide it',
+      [projects.network_root(x) for x in ('  ' + NET + r'\out', '"' + NET + r'\out"', '\t' + NET)] == [NET.lower()] * 3)
+check('P7 ..\\..\\ in a project on a share stays on that share',
+      projects.network_root(os.path.normpath(os.path.join(NAS + r'\proj', r'..\..\..\..\evil.invalid\share\x'))) == NAS.lower())
+N = os.path.join(proj_dir, 'net.shadow')
+json.dump(dict(shadow_project=1, files=[A, NET + r'\x.html', r'\\.\pipe\x'], narration={A: dict(wav=NET + r'\v.wav', words=WORDS)},
+               options=dict(save_to=NET + r'\out', sound=app.SOUNDS[2], sound_file=NET + r'\song.mp3')), open(N, 'w', encoding='utf-8'))
+real_cfg = app.CFG; app.CFG = os.path.join(TMP, 'cfg7.json'); shown = []
+app.messagebox.showwarning = lambda *x, **k: shown.append(x[-1]); app.messagebox.askyesno = lambda *x, **k: False
+app.filedialog.askopenfilename = lambda *x, **k: ''
+undo = []
+try:
+    c = app.App(); c.withdraw(); c.out_dir.set(os.path.join(TMP, 'mine'))
+    undo = [watch(os.path, n) for n in ('isfile', 'exists', 'isdir')] + [watch(os, n) for n in ('stat', 'listdir', 'scandir')] + [watch(builtins, 'open')]
+    asked = []
+    def no(text): asked.append((text, list(probes))); return False
+    got = c.open_project(N, ask_share=no); c.update()
+    check('P7 asks once, naming the share, before anything looks at it', len(asked) == 1 and NET.lower() in asked[0][0] and asked[0][1] == [], asked)
+    check('P7 No: nothing on the network is ever looked at', probes == [], probes[:5])
+    check('P7 No: the local scene opens without them (Save to and song not taken), and says what was left out',
+          got == [A] and c.files == [A] and c.out_dir.get() == os.path.join(TMP, 'mine') and 'evil' not in c.snd_file.get()
+          and shown and 'not approved' in shown[-1] and 'song.mp3' in shown[-1] and c.trusted_shares == [], (got, c.out_dir.get(), c.snd_file.get(), shown))
+    c.clear(); asked.clear(); c.open_project(N, ask_share=lambda t: asked.append(t) or True); c.update()
+    check('P7 Yes: the share is used and remembered in the settings', c.out_dir.get() == NET + r'\out' and c.trusted_shares == [NET.lower()]
+          and json.load(open(app.CFG))['trusted_shares'] == [NET.lower()], (c.out_dir.get(), c.trusted_shares))
+    c.clear(); asked.clear(); c.open_project(N, ask_share=lambda t: asked.append(t) or True)
+    check('P7 an approved share is not asked about again', asked == [], asked)
+    c.clear(); c.trusted_shares = []; asked.clear(); c.out_dir.set(NAS)
+    json.dump(dict(shadow_project=1, files=[A], narration={}, options=dict(save_to=NAS + r'\ep')), open(N, 'w', encoding='utf-8'))
+    c.open_project(N, ask_share=lambda t: asked.append(t) or True)
+    check('P7 the share of the user\'s own Save to never asks', asked == [] and c.out_dir.get() == NAS + r'\ep', (asked, c.out_dir.get()))
+    c.destroy()
+except Exception as e:
+    import traceback; traceback.print_exc(); check('P7 ran', False, e)
+finally:
+    for mod, name, real in undo: setattr(mod, name, real)
+    app.CFG = real_cfg
 
 app.close_log(); shutil.rmtree(TMP, ignore_errors=True)
 print('\nALL PASS' if not fails else f'\n{len(fails)} FAIL: {fails}'); sys.exit(1 if fails else 0)

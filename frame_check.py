@@ -4,7 +4,7 @@ HTML: the installed Chrome via Playwright, the scene's folder served like Shadow
 page errors and whether seek(t) is pure (the same time drawn twice must give the same frame).
 .blend: Blender renders the frames (blender_core.preview); no purity check (Blender is deterministic), missing textures /
 linked files are problems and "no 9:16 camera" is a note."""
-import base64, functools, http.server, io, os, threading, urllib.parse
+import base64, functools, http.server, io, os, sys, threading, urllib.parse
 import render_core as rc   # resolve_channel: Chrome, else Edge
 
 DEFAULT_TIMES = '3,25%,50%,75%,end-2'
@@ -39,16 +39,18 @@ def check(scene, times=None, out=None, only=None, engine='scene', cancel=None, c
     from playwright.sync_api import sync_playwright
     from PIL import Image, ImageChops, ImageDraw
     d = os.path.dirname(scene)
-    class Q(http.server.SimpleHTTPRequestHandler):
-        def log_message(self, *x): pass
-    srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(Q, directory=d))
+    blocked, refused = [], []
+    class S(http.server.ThreadingHTTPServer):
+        def handle_error(self, request, client_address):   # the browser dropping a connection is normal
+            if not isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError)): super().handle_error(request, client_address)
+    srv = S(('127.0.0.1', 0), functools.partial(rc.SceneHandler, directory=d, page=os.path.basename(scene), refused=refused))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     rows, problems, notes = [], [], []
     sizes = [s for s in ((1920, 1080, '16:9'), (1080, 1920, '9:16')) if not only or s[2] == only]
     decode = lambda u: Image.open(io.BytesIO(base64.b64decode(u.split(',')[1]))).convert('RGB')
     try:
         with sync_playwright() as p:
-            kw = dict(args=list(extra_args))
+            kw = dict(args=rc.scene_browser_args(srv.server_address[1], extra_args))
             channel = rc.resolve_channel(channel)
             if channel: kw['channel'] = channel
             b = p.chromium.launch(**kw)
@@ -57,8 +59,9 @@ def check(scene, times=None, out=None, only=None, engine='scene', cancel=None, c
                     if cancel is not None and cancel.is_set(): break
                     pg = b.new_page(viewport={'width': 1280, 'height': 720}); errs = []
                     pg.add_init_script(rc.RENDER_INIT_JS)   # the sheet shows what the render will draw (same seed / Date)
+                    pg.add_init_script(rc.SCENE_LOCK_JS); rc.watch_network(pg, blocked)
                     pg.on('pageerror', lambda e: errs.append(str(e)))
-                    pg.goto(f'http://127.0.0.1:{srv.server_address[1]}/{urllib.parse.quote(os.path.basename(scene))}?render=1&s=4&w={W}&h={H}')
+                    pg.goto(rc.scene_url(os.path.basename(scene), f'render=1&s=4&w={W}&h={H}'))
                     try: pg.wait_for_function('window.__ready===true', timeout=120000)
                     except Exception:
                         problems.append(f'{name}: the scene never became ready {errs[:2]}'); pg.close(); continue
@@ -106,6 +109,7 @@ def check(scene, times=None, out=None, only=None, engine='scene', cancel=None, c
         sheet = out or sheet_path(scene)
         try: img.save(sheet, quality=88)
         except OSError as e: problems.append(f'could not write the contact sheet: {e}'); sheet = None
+    if rc.scene_blocks(blocked, refused): notes.append(rc.scene_blocks(blocked, refused))
     if cancel is not None and cancel.is_set(): problems.append('cancelled')
     if not rows and not problems: problems.append('no frames drawn')
     return dict(ok=not problems, sheet=sheet, problems=problems, notes=notes)

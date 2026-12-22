@@ -11,7 +11,7 @@ Seekframe touches and where it goes.
 | When | To whom | What |
 |---|---|---|
 | Seekframe starts | GitHub (api.github.com) | A request for the latest release number, to show "Update to vX.Y". No personal data. |
-| A scene loads web resources | The sites the scene itself names (for example a CDN for three.js or fonts) | Normal web requests made by the scene. |
+| A scene loads web resources | Only the common library CDNs (jsDelivr, unpkg, cdnjs, esm.sh, Google Hosted Libraries) and Google Fonts; other sites are blocked | Normal web requests made by the scene. |
 | You press **Sign in...** in the YouTube dialog | Google (accounts.google.com, oauth2.googleapis.com) | The standard Google sign-in. You type your password on Google's own page; Seekframe never sees it. |
 | You press **Upload** | YouTube Data API (googleapis.com) | The video file you chose and its title, description, tags, category, privacy and "Made for Kids" setting, the "altered or synthetic content" label and publish time if set, and the thumbnail image if one is set. |
 | You sign in to a cloud account (Settings > Cloud accounts) | That provider (Google, Microsoft, Dropbox, Box or pCloud), through rclone | The provider's own sign-in in your browser; Seekframe never sees your password. rclone keeps the access token on your PC in `%USERPROFILE%\.shadow_cloud.conf`, encrypted with a key that Windows protects for your account (`%USERPROFILE%\.shadow_cloud_key.bin`). **Sign out** revokes it where the provider allows and deletes it. |

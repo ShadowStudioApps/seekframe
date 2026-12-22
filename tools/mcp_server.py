@@ -1,19 +1,19 @@
 """Shadow MCP server: lets Claude (Claude Code, Claude Desktop, any MCP client) render Shadow scenes directly.
 
-Local and free: stdio transport (optional HTTP on 127.0.0.1 only), no API keys. It does NOT need the Shadow window - it imports app.py /
+Local and free: stdio transport only (no network port), no API keys. It does NOT need the Shadow window - it imports app.py /
 render_core.py and renders with the same code as the GUI queue (app.render_scene -> render_item -> render_core.render,
 resolve_audio, format_vertical, quality_check), so the files, folders, QC reports and warnings are the ones Shadow makes.
 
 Run:   python tools/mcp_server.py            (an MCP client starts it; it talks MCP on stdin/stdout)
-       python tools/mcp_server.py --http [--port 8765]   optional: streamable HTTP at http://127.0.0.1:8765/mcp, for clients
-                                                         that take a URL. Localhost only, off unless started like this.
 Test:  python tests/test_mcp_server.py
 Tools: shadow_info, shadow_plan, shadow_render, shadow_progress, shadow_cancel, shadow_jobs, shadow_check_frames,
        shadow_qc, shadow_outputs; YouTube: shadow_youtube, shadow_upload_preview, shadow_upload, shadow_upload_progress,
        shadow_upload_cancel (youtube.py; preview first, upload after the owner's yes). Renders run one at a time in a background thread (jobs queue up); shadow_render
        returns at once with a job id, shadow_progress(wait_seconds=...) follows it.
-Logs go to ~/shadow.log (the same log as the GUI). Nothing is ever printed to stdout (that is the MCP channel)."""
-import asyncio, glob, json, os, subprocess, sys, threading, time, uuid
+Logs go to ~/shadow.log (the same log as the GUI). Nothing is ever printed to stdout (that is the MCP channel).
+3.57: the optional HTTP mode (--http) was removed. 3.53: shadow_upload needs the
+`approval` of a shadow_upload_preview of exactly the same upload (signed, 15 minutes, once)."""
+import asyncio, glob, hashlib, hmac, json, os, secrets, subprocess, sys, threading, time, uuid
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path: sys.path.insert(0, ROOT)
@@ -255,6 +255,67 @@ class Runner:
 
 # ---------------------------------------------------------------- YouTube uploads (youtube.py; one at a time, background thread)
 import youtube as yt   # noqa: E402
+
+# ---------------------------------------------------------------- 3.53 per-user secrets, upload approval
+APPROVAL_SECONDS = 15 * 60
+_APPROVAL_LOCK = threading.Lock()
+
+def private_dir():
+    """Where the per-user secret files live: the user's profile (other Windows accounts cannot read it). SHADOW_MCP_DIR: tests."""
+    return os.environ.get('SHADOW_MCP_DIR') or os.path.expanduser('~')
+
+def user_secret(name):
+    """A random string kept in <private_dir>/<name>, created on first use (never logged)."""
+    path = os.path.join(private_dir(), name)
+    for _ in range(2):
+        try:
+            with open(path, encoding='ascii') as f: value = f.read().strip()
+            if len(value) >= 32: return value
+            os.remove(path)   # empty or cut short: make a new one
+        except FileNotFoundError: pass
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, 'w', encoding='ascii') as f: f.write(secrets.token_urlsafe(32))
+        except FileExistsError: time.sleep(0.2)   # another process is writing it
+    with open(path, encoding='ascii') as f: return f.read().strip()
+
+def _fingerprint(s):
+    """One hash of everything this upload would send: the settings, and the size + time of every file it reads."""
+    files = {}
+    for k in ('mp4', 'thumbnail', 'captions', 'captions_ar'):
+        p = s['args'].get(k)
+        if isinstance(p, str) and os.path.isfile(p):
+            st = os.stat(p); files[k] = (st.st_size, st.st_mtime_ns)
+    view = {k: v for k, v in s['view'].items() if k != 'notes'}
+    return hashlib.sha256(json.dumps([view, s['args'], files], sort_keys=True, default=str).encode()).hexdigest()
+
+def _sign(s, expires):
+    return hmac.new(user_secret('.shadow_mcp_secret').encode(), f'{expires}.{_fingerprint(s)}'.encode(), hashlib.sha256).hexdigest()
+
+def make_approval(s, now=None):
+    """'<expiry>.<signature>' for the previewed upload. Signed, not remembered: the Assistant's "Allow once" restarts this
+    server between the preview and the upload."""
+    expires = int((time.time() if now is None else now) + APPROVAL_SECONDS)
+    return f'{expires}.{_sign(s, expires)}'
+
+def check_approval(approval, s):
+    """None when `approval` belongs to exactly this upload, is not expired and was not used (it is used up now); else why not."""
+    again = 'call shadow_upload_preview with the same arguments, show it to the owner, and pass its "approval" to shadow_upload'
+    try: expires, sig = str(approval or '').split('.', 1); expires = int(expires)
+    except ValueError: return f'no approval: {again}'
+    if expires < time.time(): return f'the approval has expired: {again}'
+    if not hmac.compare_digest(sig.encode(), _sign(s, expires).encode()):
+        return f'the approval is for a different upload (arguments, metadata or files changed): {again}'
+    used_file = os.path.join(private_dir(), '.shadow_mcp_used.json')
+    with _APPROVAL_LOCK:
+        try:
+            with open(used_file, encoding='utf-8') as f: used = json.load(f)
+        except (OSError, ValueError): used = {}
+        used = {k: v for k, v in used.items() if v > time.time()}
+        if sig in used: return f'this approval was already used (check the channel before uploading again): {again}'
+        used[sig] = expires
+        with open(used_file, 'w', encoding='utf-8') as f: json.dump(used, f)
+    return None
 
 def upload_settings(video, channel='', privacy='private', ai='auto', thumbnail='auto', publish='auto', meta='', scene=''):
     """The MCP choices -> youtube.prepare() arguments, then prepare(). -> dict(view for the client, args for upload_video).
@@ -550,7 +611,8 @@ def build_server():
         tags, privacy, Made for Kids, AI label, publish time (UTC), thumbnail, language, captions (<video>.srt, English;
         captions_ar <video>.ar.srt, Arabic),
         playlist and notes (missing metadata, past time, a sign-in too old for captions/playlists...).
-        Always call this first, show it to the owner and upload only after his yes (same arguments to shadow_upload).
+        Always call this first, show it to the owner and upload only after his yes (same arguments to shadow_upload, plus
+        the "approval" returned here: it works once, for 15 minutes, and only for exactly this upload).
         Metadata: metadata.txt next to the video (or `meta`, or next to `scene`): TITLE, DESCRIPTION, TAGS, AUDIENCE, AI,
         THUMBNAIL, PUBLISH, LANGUAGE (default en), PLAYLIST (an existing playlist's title); the '=== SHORT ===' section for *_shorts.mp4. channel: title or id of a signed-in channel
         (shadow_youtube), optional when only one is signed in. privacy private|unlisted|public (default private).
@@ -558,17 +620,20 @@ def build_server():
         publish auto (PUBLISH: line) | none | a date and time like "2026-11-25 05:00 Sydney" (scheduled = Private until then)."""
         try: s = upload_settings(video, channel, privacy, ai, thumbnail, publish, meta, scene)
         except (ValueError, yt.YouTubeError) as e: return dict(error=str(e))
-        return dict(preview=s['view'], uploaded=False)
+        return dict(preview=s['view'], uploaded=False, approval=make_approval(s), approval_minutes=APPROVAL_SECONDS // 60)
 
     @mcp.tool()
     def shadow_upload(video: str, channel: str = '', privacy: str = 'private', ai: str = 'auto', thumbnail: str = 'auto',
-                      publish: str = 'auto', meta: str = '', scene: str = '') -> dict:
+                      publish: str = 'auto', meta: str = '', scene: str = '', approval: str = '') -> dict:
         """Upload a finished mp4 to the owner's YouTube channel - ONLY after he approved the shadow_upload_preview of the
         same arguments. Same code as the app's YouTube... button. Starts in the background and returns an upload_id;
-        follow it with shadow_upload_progress(wait_seconds=50). Arguments: see shadow_upload_preview."""
+        follow it with shadow_upload_progress(wait_seconds=50). Arguments: see shadow_upload_preview; approval = the value
+        that preview returned (without it, or after any change, nothing is uploaded)."""
         try: s = upload_settings(video, channel, privacy, ai, thumbnail, publish, meta, scene)
         except (ValueError, yt.YouTubeError) as e: return dict(error=str(e))
         if any(u.state == 'running' for u in UPLOADS.values()): return dict(error='another upload is running; wait for it (shadow_upload_progress)')
+        why = check_approval(approval, s)
+        if why: return dict(error=why)
         u = Upload(s['view'], s['args']); UPLOADS[u.id] = u; UPLOAD_ORDER.append(u.id)
         log.info('mcp upload %s started: %s -> %s', u.id, s['view']['video'], s['view']['channel'])
         return dict(upload_id=u.id, started=True, preview=s['view'])
@@ -706,43 +771,19 @@ def fill_windows_env():
     os.environ.update(added)
     return added
 
-HTTP_HOST = '127.0.0.1'   # the HTTP mode never listens on another address (no LAN, no internet)
-HTTP_PORT = 8765
-
-
-def parse_args(argv):
-    """[] -> stdio (default). --http [--port N] -> local streamable HTTP at http://127.0.0.1:N/mcp (off unless asked)."""
-    import argparse
-    ap = argparse.ArgumentParser(prog='mcp_server.py', description='Seekframe MCP server (stdio by default).')
-    ap.add_argument('--http', action='store_true', help=f'serve MCP over streamable HTTP on {HTTP_HOST} only (for clients that want a URL)')
-    ap.add_argument('--port', type=int, default=HTTP_PORT, help=f'HTTP port (default {HTTP_PORT})')
-    a = ap.parse_args(argv)
-    if not 1 <= a.port <= 65535: ap.error('port must be 1-65535')
-    return a
-
-
-def http_security(port):
-    """Only requests addressed to this machine by name/IP are served (blocks DNS-rebinding from web pages)."""
-    from mcp.server.transport_security import TransportSecuritySettings
-    hosts = [f'127.0.0.1:{port}', f'localhost:{port}']
-    return TransportSecuritySettings(enable_dns_rebinding_protection=True, allowed_hosts=hosts,
-                                     allowed_origins=[f'http://{h}' for h in hosts])
-
-
 def main(argv=None):
-    args = parse_args(sys.argv[1:] if argv is None else argv)
+    if sys.argv[1:] if argv is None else argv:
+        print('Seekframe MCP takes no arguments: it talks to your AI app on stdin/stdout. The HTTP mode (--http) was '
+              'removed in 3.57; set the app up to start this script as a command (docs/MCP.md).', file=sys.stderr)
+        return 2
     added = fill_windows_env()
     if os.environ.get('SHADOW_LOG'): app.LOG = os.environ['SHADOW_LOG']   # tests: keep the real ~/shadow.log untouched
     app.setup_log(); log.propagate = False   # ~/shadow.log only; MCPServer's console handler on stderr would repeat every line
     log.info('mcp server start (Seekframe v%s, pid %d)%s', rc.VERSION, os.getpid(), f' - added env {sorted(added)}' if added else '')
     threading.Thread(target=app.startup_cleanup, daemon=True).start()   # leftovers of crashed renders, installed update setups
     runner()
-    if args.http:
-        log.info('mcp server: HTTP mode on http://%s:%d/mcp (localhost only)', HTTP_HOST, args.port)
-        build_server().run('streamable-http', host=HTTP_HOST, port=args.port, transport_security=http_security(args.port))
-    else:
-        build_server().run('stdio')
+    build_server().run('stdio')
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

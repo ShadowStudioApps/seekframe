@@ -656,6 +656,7 @@ class App(Root):
         self._poll_id = self.after(150, self.poll)
         self.update_rel = None; self.update_busy = False; self.update_checking = False
         self.update_seen = cfg.get('update_seen')   # 3.31: the version the Windows notification was shown for
+        self.trusted_shares = [s for s in cfg.get('trusted_shares') or [] if isinstance(s, str)]   # 3.54: approved in Open project
         self.after(2500, self.start_update_check)
 
     # ------------------------------------------------------------------ updates (GitHub Releases, see updater.py)
@@ -2791,7 +2792,7 @@ class App(Root):
         self.project_path = path; self.title(tr('Seekframe - {0}', os.path.splitext(os.path.basename(path))[0]))
         self.status.config(text=tr('Project saved: {0}', path)); log.info('project saved %s (%d scenes)', path, len(self.files))
         return path
-    def open_project(self, path=None, ask=messagebox.askyesnocancel):
+    def open_project(self, path=None, ask=messagebox.askyesnocancel, ask_share=None):
         """Open project: scenes (in order) + their narration + the options. With scenes already in the list it asks:
         Yes = replace the list, No = add to it, Cancel. Missing files are listed, the rest is opened. Returns the scenes added."""
         if self.worker is not None and self.worker.is_alive():
@@ -2801,6 +2802,16 @@ class App(Root):
             if not path: return []
         try: data = read_project(path)
         except (OSError, ValueError) as e: messagebox.showerror(tr('Project'), tr('Could not open {0}:\n{1}', path, e)); return []
+        # 3.54: the gate. Nothing below may look at a network place the user has not approved (projects.network_root)
+        trusted = [network_root(os.path.abspath(path)), network_root(self.out_dir.get()), *self.trusted_shares]
+        new = unapproved_shares(data, trusted)
+        if new:
+            text = tr('This project uses network locations that are new to Seekframe:\n\n{0}\n\nConnecting to a network computer can give it your Windows sign-in details. Connect only if you know and trust them.\n\nConnect?', '\n'.join(new))
+            if ask_share(text) if ask_share else messagebox.askyesno(tr('Project'), text, icon='warning', default='no'):
+                self.trusted_shares += new; new = []
+                self.save()
+        data, not_approved = without_paths(data, new)
+        if not_approved: log.warning('project %s: left out (network location not approved): %s', path, ', '.join(not_approved))
         if self.files:
             a = ask('Project', f'Replace the {len(self.files)} scene(s) in the list with the project?\n\nYes = replace   No = add to the list   Cancel = do nothing')
             if a is None: return []
@@ -2833,9 +2844,11 @@ class App(Root):
         self.refresh_audio(); self.project_path = path; self.title(tr('Seekframe - {0}', os.path.splitext(os.path.basename(path))[0]))
         self.status.config(text=f'Project opened: {len(added)} scene(s)' + (f', {len(missing)} missing' if missing else ''))
         log.info('project opened %s: %d added, %d missing', path, len(added), len(missing))
-        if missing or narr_err:
-            messagebox.showwarning(tr('Project'), ('Not found (not added):\n' + '\n'.join(missing) if missing else '')
-                                   + ('\n\n' if missing and narr_err else '') + ('Narration not attached:\n' + '\n'.join(narr_err) if narr_err else ''))
+        notes = []
+        if missing: notes.append('Not found (not added):\n' + '\n'.join(missing))
+        if narr_err: notes.append('Narration not attached:\n' + '\n'.join(narr_err))
+        if not_approved: notes.append(tr('Left out (network location not approved):') + '\n' + '\n'.join(not_approved))
+        if notes: messagebox.showwarning(tr('Project'), '\n\n'.join(notes))
         return added
     def add_folder(self, d=None, ask=None):
         """Add every .html / .blend scene in a folder (sorted; hidden .shadow_narr_* temp scenes skipped). When its subfolders
@@ -3051,7 +3064,7 @@ class App(Root):
                   'skip_done': self.skip_done.get(), 'notify': self.notify.get(),
                   'folder': self.folder_choice.get(), 'folders': self.folders,
                   'assistant_open': self.ai_open, 'assistant_dir': self.ai_dir_choice, 'sidebar': getattr(self, 'side_open', True), 'queue_view': getattr(self, 'queue_view', 'reel'), 'ai': getattr(self, 'cfg_ai', {}),
-                  'language': getattr(self, 'lang_choice', 'auto'), 'update_seen': getattr(self, 'update_seen', None), 'cloud_upload': getattr(self, 'cloud_up', ''),
+                  'language': getattr(self, 'lang_choice', 'auto'), 'update_seen': getattr(self, 'update_seen', None), 'trusted_shares': getattr(self, 'trusted_shares', []), 'cloud_upload': getattr(self, 'cloud_up', ''),
                   'capture': self.capture.get(), 'blender_engine': self.bl_engine.get(), 'sound': self.snd.get(), 'sound_file': self.snd_file.get(), **({'theme': self.theme_choice} if self.theme_choice else {})})
     def on_close(self):
         self._hide_tree_tip()

@@ -42,7 +42,8 @@ until the job ends -> shadow_qc / shadow_outputs. A render you start lives only 
 calling shadow_progress(wait_seconds=55) until the job has finished, then report the result (outputs, QC, warnings) briefly.
 Files are never overwritten (a new _2 file is made). shadow_cancel stops a render: ask the owner first; if it is blocked the
 app shows him an "Allow once" button. YouTube: shadow_upload_preview(video) shows what would be uploaded - show it to the
-owner; shadow_upload sends it and is blocked until he clicks "Allow once", then follow it with shadow_upload_progress. Each message starts with a [Seekframe app] block describing the app's queue and settings;
+owner; shadow_upload (same arguments plus the preview's "approval") sends it and is blocked until he clicks "Allow once",
+then follow it with shadow_upload_progress. If the approval has expired, preview again. Each message starts with a [Seekframe app] block describing the app's queue and settings;
 "this folder" / "these scenes" usually means those. Reply in the owner's language (Arabic, Iraqi dialect is fine), short
 and direct, plain text (no tables)."""
 

@@ -117,6 +117,12 @@ A scene is one HTML file that provides:
 - the size from the `w` and `h` URL parameters (read `h` to support 9:16)
 - optional: `window.STYLE_SOUND(k)` + the `SOUND.renderOffline` kit for generated sound, `window.THUMBNAIL_T` for an automatic thumbnail
 
+**What a scene can reach (3.56).** A scene is a program, so it is kept to its own things. It can load asset files from its
+own folder and subfolders (scripts, styles, JSON / CSV / subtitles, images, fonts, audio, video, 3D models, textures,
+shaders, wasm) - not other documents, hidden files or other HTML files. On the internet it reaches only `cdn.jsdelivr.net`,
+`unpkg.com`, `cdnjs.cloudflare.com`, `esm.sh`, `ajax.googleapis.com` and Google Fonts; live data APIs and WebRTC do not
+work (save the data as a file next to the scene). What was refused is named in the render's warnings.
+
 [`tests/fixtures/webgl_min.html`](tests/fixtures/webgl_min.html) is a minimal working scene. Before a long render, press
 **Check frames** (or run `python tools/check_frames.py scene.html`): a contact sheet in both formats in a few seconds, and a check that `seek(t)` is pure.
 
