@@ -70,6 +70,8 @@ check('publish: a Short that says "same" takes the full video time', two['short'
 
 tmp = tempfile.mkdtemp(prefix='shadow_yt_'); yt.HOME = tmp
 yt.CLIENT_FILE = os.path.join(tmp, 'client.json'); yt.TOKENS_FILE = os.path.join(tmp, 'tokens.json')
+os.environ.update(SHADOW_UPLOADS=os.path.join(tmp, 'uploads.json'), SHADOW_SCHEDULE=os.path.join(tmp, 'schedule.json'))   # 3.59: never the owner's record
+import releases; releases.log_file = lambda: os.path.join(tmp, 'old.log')
 song = os.path.join(tmp, 'song'); os.makedirs(song)
 open(os.path.join(song, 'metadata.txt'), 'w', encoding='utf-8').write(META)
 out = os.path.join(tmp, 'Music', 'x'); os.makedirs(out)
@@ -158,7 +160,16 @@ class Fake(http.server.BaseHTTPRequestHandler):
             return self._send(200, json.dumps(dict(items=[dict(id='PL1', snippet=dict(title='Other'))], nextPageToken='P2')).encode())
         if self.path.startswith('/api/channels'):
             ok = self.headers.get('Authorization') in ('Bearer AT1', 'Bearer AT2')
+            if 'contentDetails' in self.path:   # 3.59: the release calendar asks for the uploads playlist
+                S['channel_reads'] = S.get('channel_reads', 0) + 1
+                return self._send(200 if ok else 401, json.dumps(dict(items=[dict(contentDetails=dict(relatedPlaylists=dict(uploads='UU_moon')))])).encode())
             return self._send(200 if ok else 401, json.dumps(dict(items=[dict(id='UC_moon', snippet=dict(title='Moon Shift'))])).encode())
+        if self.path.startswith('/api/playlistItems'):
+            return self._send(200, b'{"items":[]}')
+        if self.path.startswith('/api/videos'):   # every asked id is still there (private, not scheduled)
+            q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(self.path).query))
+            return self._send(200, json.dumps(dict(items=[dict(id=i, snippet=dict(title='Older ' + i), status=dict(privacyStatus='private', uploadStatus='processed'),
+                                                              contentDetails=dict(duration='PT4M')) for i in q.get('id', '').split(',') if i])).encode())
         self._send(404)
     def do_PUT(self):
         n = int(self.headers.get('Content-Length') or 0); body = self.rfile.read(n); S['puts'] += 1
@@ -216,6 +227,9 @@ check('expired access token -> refreshed with the refresh token', yt.access_toke
 prog = []; yt.CHUNK = 512 * 1024   # 5 chunks, the 503 hits the third
 r = yt.upload_video(full_mp4, 'Moon Shift', candidates=[song], progress=lambda d, tot: prog.append(d))
 check('upload: whole file arrived byte for byte (chunks + one 503 resumed)', bytes(S['received']) == data and not S['fail_once'], len(S['received']))
+rec = releases.uploads()
+check('upload (3.59): written to the upload record (id, channel, title, file, size)', len(rec) == 1 and rec[0]['id'] == 'VID123'
+      and rec[0]['channel'] == 'Moon Shift' and rec[0]['file'] == full_mp4 and rec[0]['size'] == len(data) and rec[0]['title'] == r['title'], rec)
 check('upload: metadata from metadata.txt, private, not for kids, AI label, no schedule, music category', S['meta']['snippet']['title'].startswith("Don't Stop the Car –")
       and S['meta']['status'] == {'privacyStatus': 'private', 'selfDeclaredMadeForKids': False, 'containsSyntheticMedia': True}
       and S['meta']['snippet']['categoryId'] == '10', S['meta'])
@@ -317,6 +331,8 @@ check('mcp: same youtube module as the test (fake Google applies)', ms.yt is yt)
 os.environ['SHADOW_MCP_DIR'] = tmp   # 3.53: approval secret and used list in the temp folder, never the real profile
 S['received'] = bytearray(); S['thumbs'] = []; S['meta'] = None
 pv = ms.upload_settings(full_mp4, scene=os.path.join(song, 'x.html'))['view']
+check('mcp preview (3.59): the channel was read from YouTube before the notes, without trouble', S.get('channel_reads') == 1
+      and not any('could not be read' in n for n in pv['notes']), (S.get('channel_reads'), pv['notes']))
 check('mcp preview: metadata.txt next to the scene, title, AI label, thumbnail, private, nothing sent',
       pv['title'] == fm['title'] and pv['ai_label'] is True and pv['thumbnail'] == thumb2 and pv['privacy'] == 'private'
       and pv['channel'] == 'Moon Shift' and pv['metadata'].endswith('metadata.txt') and S['meta'] is None and not S['received'], pv)
@@ -369,6 +385,14 @@ ok2 = tool('shadow_upload_preview', **same)['approval']; os.utime(full_mp4, (_ti
 r = started(tool('shadow_upload', **same, approval=ok2))
 check('mcp upload (3.53): the video file changed after the preview -> refused', not r.get('started') and 'different upload' in r.get('error', ''), r)
 del os.environ['SHADOW_MCP_DIR']
+cal = tool('shadow_schedule', out_dir=out)
+moon = next((c for c in cal['channels'] if c['channel'] == 'Moon Shift'), None)
+check('mcp shadow_schedule (3.59): the channel with the uploads of this run, read-only, no network', moon is not None
+      and any(v['id'] == 'VID123' for v in moon['videos'] + moon['private_not_scheduled']) and 'errors' not in cal, cal)
+import assistant
+check('assistant: shadow_schedule pre-approved', 'mcp__shadow__shadow_schedule' in assistant.SAFE_TOOLS)
+pv3 = ms.upload_settings(full_mp4, scene=os.path.join(song, 'x.html'))['view']
+check('mcp preview (3.59): the notes say the file was already uploaded', any(n.startswith('This file was already uploaded') for n in pv3['notes']), pv3['notes'])
 import assistant as A
 check('assistant: preview/progress/cancel/channels pre-approved, shadow_upload only by "Allow once"',
       {'mcp__shadow__shadow_upload_preview', 'mcp__shadow__shadow_youtube', 'mcp__shadow__shadow_upload_progress'} <= set(A.SAFE_TOOLS)
@@ -398,11 +422,26 @@ try:
         return dict(id='V' + str(len(calls)), url='u', studio='https://studio.youtube.com/video/V/edit', privacy='private', title='t', channel=channel,
                     publish_at=None if sh else '2030-01-02T05:00:00Z', thumb='error: 403 verify' if sh else 'set')
     t = yt.load_tokens(); t['UC_moon'] = dict(title='Moon Shift', refresh_token='RT1'); yt.save_tokens(t)
+    reads, studio = [], []   # 3.59: the dialog reads the channel before its check; the stand-in writes `studio` as the listing
+    def fake_read(ytm, cid, title, now=None):
+        reads.append(cid)
+        releases._write(releases.cache_file(), dict(version=1, channels={cid: dict(title=title,
+                        fetched_at=releases.iso(_dt.datetime.now(_dt.timezone.utc)), videos=list(studio))}))
+    releases.refresh_channel = fake_read
+    def settle(dlg):
+        end_ = _time.time() + 10
+        while dlg.reading and _time.time() < end_: a.update(); _time.sleep(0.02)
+        a.update()
+    loads = []; a.schedule.load = lambda then=None: loads.append(1)
+    os.remove(os.environ['SHADOW_UPLOADS'])   # 3.59: the uploads above are in the record; these rows must start clean
     d = a.open_youtube_dialog(); d.ytm.upload_video = fake_upload
     check('dialog: titles from metadata.txt in the scene folder, Made for Kids from it, Private, channel preselected',
           [d.tree.set(i['iid'], 'title') for i in d.items] == [fm['title'], sm['title']] and d.kids.get() is False
           and d.privacy.get() == 'private' and d.channel.get() == 'Moon Shift', [d.tree.set(i['iid'], 'title') for i in d.items])
+    settle(d); a.page = 'schedule'
     d.start(wait=True); a.update()
+    check('dialog (3.59): an upload while the Schedule page is open reloads it', loads == [1], loads)
+    a.page = 'queue'
     check('dialog upload: both videos, right section each, private, to Moon Shift', [(c['mp4'], c['title'], c['privacy'], c['channel']) for c in calls]
           == [('x.mp4', fm['title'], 'private', 'Moon Shift'), ('x_shorts.mp4', sm['title'], 'private', 'Moon Shift')], calls)
     check('dialog: AI checkbox from metadata.txt, thumbnail + schedule on, passed with the metadata path',
@@ -463,7 +502,48 @@ try:
     check('scene_for_mp4: _2 suffix, short_ prefix, exact names with _2, no match', app.scene_for_mp4('C:/v/bq_2.mp4', a.files).endswith('bq.html')
           and app.scene_for_mp4('x/ocean_shorts.mp4', ['s/short_ocean.html']) == 's/short_ocean.html'
           and app.scene_for_mp4('x/ocean_2.mp4', ['s/ocean.html', 's/ocean_2.html']) == 's/ocean_2.html' and app.scene_for_mp4('x/zzz.mp4', a.files) is None)
-    d2.top.destroy(); a.destroy()
+    d2.top.destroy()
+
+    # 3.59: the dialog says what the channel already has, and offers the next free time (only on the owner's click)
+    releases.record(full_mp4, 'OLDUPLOAD01', 'UC_moon', 'Moon Shift', 'Something else')
+    for i, days in enumerate((6, 4, 2)):   # the channel's rhythm: every 2 days at 05:00 UTC
+        day = (_dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(days=days)).strftime('%Y-%m-%d')
+        releases.record(full_mp4, f'PAST{i:07d}', 'UC_moon', 'Moon Shift', f'Older {i}', publish_at=f'{day}T05:00:00Z')
+    calls.clear(); d3 = app.YouTubeDialog(a, [(full_mp4, None)]); d3.ytm.upload_video = fake_upload; d3.channel.set('Moon Shift')
+    d3.items[0]['meta'] = dict(d3.items[0]['meta'] or {}, publish_at='2020-01-01T05:00:00Z'); d3.check_all()
+    st = d3.tree.set(d3.items[0]['iid'], 'status')
+    check('dialog (3.59): status and warning say already uploaded / time passed', st.startswith('⚠') and 'already uploaded' in d3.warn.cget('text')
+          and 'has passed' in d3.warn.cget('text') and str(d3.slot_btn.cget('state')) == 'normal', (st, d3.warn.cget('text')))
+    asked = []; d3.ask = lambda t_, x: asked.append(x) or False
+    d3.load_meta = lambda it: None   # keep the past time above (Upload reads metadata.txt again)
+    d3.start(wait=True); a.update()
+    check('dialog (3.59): Upload asks first, naming the problem; No = nothing uploaded', calls == [] and asked and 'already uploaded' in asked[-1], (calls, asked))
+    d3.use_free_slots()
+    slot = d3.items[0]['slot']
+    check('dialog (3.59): "Use the next free time" sets a future time for this upload only', slot and slot > releases.iso(_dt.datetime.now(_dt.timezone.utc))
+          and d3.tree.set(d3.items[0]['iid'], 'when') == d3.when_text({'publish_at': slot}), (slot, d3.tree.set(d3.items[0]['iid'], 'when')))
+    d3.ask = lambda t_, x: True; d3.start(wait=True); a.update()
+    check('dialog (3.59): the chosen time goes to the upload', calls and calls[-1].get('publish_at') == slot, calls)
+    d3.top.destroy()
+
+    # 3.59: the channel is read again before the check, so a video scheduled in Studio since the last reading counts
+    os.remove(releases.cache_file()); taken = releases.iso(_dt.datetime.now(_dt.timezone.utc) + _dt.timedelta(days=9))
+    studio.append(dict(id='STUDIO00001', title='Made in Studio', privacy='private', publish_at=taken, upload_status='processed', duration=600))
+    reads.clear(); d4 = app.YouTubeDialog(a, [(full_mp4, None)])
+    check('dialog (3.59): never read -> Upload waits while the channel is read', d4.reading and str(d4.up_btn.cget('state')) == 'disabled'
+          and 'Reading' in d4.warn.cget('text'), (d4.reading, str(d4.up_btn.cget('state')), d4.warn.cget('text')))
+    settle(d4); d4.items[0]['meta'] = dict(d4.items[0]['meta'] or {}, publish_at=taken); d4.check_all()
+    check('dialog (3.59): then the Studio video\'s time is known as taken, Upload is back', reads == ['UC_moon'] and str(d4.up_btn.cget('state')) == 'normal'
+          and '"Made in Studio" is already set for' in d4.warn.cget('text'), (reads, d4.warn.cget('text')))
+    d4.channel.set('Moon Shift'); a.update()
+    check('dialog (3.59): choosing the channel again does not read it twice', reads == ['UC_moon'] and not d4.reading, reads)
+    d4.top.destroy()
+    def broken(ytm, cid, title, now=None): raise OSError('no network')
+    os.remove(releases.cache_file()); releases.refresh_channel = broken
+    d5 = app.YouTubeDialog(a, [(full_mp4, None)]); settle(d5)
+    check('dialog (3.59): reading fails -> says so once, Upload still possible', 'could not be read' in d5.warn.cget('text') and 'no network' in d5.warn.cget('text')
+          and str(d5.up_btn.cget('state')) == 'normal' and not d5.reading, (str(d5.up_btn.cget('state')), d5.warn.cget('text')))
+    d5.top.destroy(); a.destroy()
     for h in list(app.log.handlers): h.close(); app.log.removeHandler(h)
     tlog = open(app.LOG, encoding='utf-8').read() if os.path.isfile(app.LOG) else ''
     check('log: upload lines went to the temp log, the real ~/shadow.log is untouched', 'youtube upload' in tlog and stat(real_log) == real_before,

@@ -157,8 +157,8 @@ def main():
         im = None
         if pv.get('sheet'):
             with Image.open(pv['sheet']) as f0: im = f0.copy()   # closed at once, so the temp folder can be deleted
-        check('B9 preview: ok, one sheet with a 16:9 and a 9:16 row (5 frames each)', pv['ok'] and im is not None and im.height > 500
-              and set(pv['info']) == {'16:9', '9:16'}, (pv['problems'], im.size if im else None))
+        check('B9 preview: ok, one sheet with a 16:9 and a 9:16 row (5 frames each, the Short with its legend and safe zone)', pv['ok'] and im is not None
+              and im.size == (5 * 470, 290 + 38 + 851) and set(pv['info']) == {'16:9', '9:16'}, (pv['problems'], im.size if im else None))
         # B10 the GUI queue function
         sd = os.path.join(tmp, 'sq'); sq = make(exe, sd, 'short_cube.blend', '--no-sound')
         with wave.open(os.path.join(sd, 'short_cube.wav'), 'wb') as wf:   # a song next to it (Sound Auto) ...

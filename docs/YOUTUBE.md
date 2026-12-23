@@ -85,6 +85,17 @@ Optional fields:
 Without a metadata.txt the title is made from the file name.
 YouTube's limits are applied: title 100 characters, description 5000 bytes, tags 500 characters.
 
+## Schedule and upload warnings
+
+3.59: Seekframe writes each upload to `%USERPROFILE%\.shadow_uploads.json` (file, video id, channel, title, publish time;
+older uploads are read from `shadow.log` once). The dialog warns when the file was already uploaded, the title is already
+on the channel, or the publish time is taken or has passed, and asks before uploading anyway. **Use the next free time**
+takes the channel's next free slot for this upload only. The dialog (and the MCP upload preview) reads the channel first
+when the last reading is over 10 minutes old.
+
+The **Schedule** page reads your channels with `channels.list`, `playlistItems.list` and `videos.list` (1 unit each, a few
+per channel) and keeps that reading in `%USERPROFILE%\.shadow_schedule.json` for at most 30 days.
+
 ## From Claude (MCP)
 
 Claude can upload through Seekframe's MCP server ([MCP.md](MCP.md)): `shadow_upload_preview` shows what would be sent,

@@ -16,6 +16,8 @@ import video_song as vsong
 import i18n
 from i18n import t as tr   # 3.20: the UI language (locales/<code>.json); keys and the log stay English
 import youtube   # noqa: F401  (YouTubeDialog imports it again; listed here so PyInstaller bundles it)
+import releases
+from schedule_page import SchedulePage   # 3.59: every channel on one calendar
 # 3.16: these parts live in their own modules; their names are imported back so app.<name> works everywhere
 from scene_paths import *   # noqa: F401,F403  (names, folders, Format / Sound / Folder)
 from scene_paths import _WIN_RESERVED, _META_FOLDER, _META_LUFS   # noqa: F401
@@ -737,11 +739,11 @@ class App(Root):
     # ------------------------------------------------------------------ layout (3.28: sidebar + pages; 3.43: colored tiles, summary bar, sectioned Settings)
     # Icons from Windows' own icon font (Segoe Fluent Icons on Windows 11, Segoe MDL2 Assets on 10); text only without them.
     NAV_ICONS = {'menu': '\ue700', 'queue': '\ue8fd', 'new': '\ue714', 'ai': '\ue99a', 'youtube': '\ue898', 'project': '\ue8b7',
-                 'cloud': '\ue753', 'assistant': '\ue8bd', 'settings': '\ue713', 'about': '\ue946'}
+                 'schedule': '\ue787', 'cloud': '\ue753', 'assistant': '\ue8bd', 'settings': '\ue713', 'about': '\ue946'}
     NAV_COLORS = {
-        'dark':  dict(queue='#2563eb', new='#7c3aed', ai='#db2777', youtube='#dc2626', cloud='#0d9488', assistant='#d97706',
+        'dark':  dict(queue='#2563eb', new='#7c3aed', ai='#db2777', youtube='#dc2626', schedule='#16a34a', cloud='#0d9488', assistant='#d97706',
                       project='#64748b', settings='#64748b', about='#64748b'),
-        'light': dict(queue='#1d4ed8', new='#6d28d9', ai='#be185d', youtube='#b91c1c', cloud='#0f766e', assistant='#b45309',
+        'light': dict(queue='#1d4ed8', new='#6d28d9', ai='#be185d', youtube='#b91c1c', schedule='#15803d', cloud='#0f766e', assistant='#b45309',
                       project='#475569', settings='#475569', about='#475569'),
     }
     BTN_ICONS = {'render': '\ue768', 'stop': '\ue71a', 'add': '\ue710', 'folder': '\ue838', 'open_out': '\ue8b7',
@@ -912,7 +914,8 @@ class App(Root):
                                ('ai', 'AI tools', self.open_ai)):
             self._nav_item(key, tr(text), cmd)
         self._nav_heading(tr('Publish'))
-        for key, text, cmd in (('youtube', 'YouTube...', self.open_youtube_dialog), ('cloud', 'Cloud...', self.open_cloud)):
+        for key, text, cmd in (('youtube', 'YouTube...', self.open_youtube_dialog), ('schedule', 'Schedule', lambda: self.show_page('schedule')),
+                               ('cloud', 'Cloud...', self.open_cloud)):
             self._nav_item(key, tr(text), cmd)
         self._nav_heading(tr('Help'))
         self._nav_item('assistant', tr('Assistant'), self.toggle_assistant)
@@ -953,7 +956,7 @@ class App(Root):
         # the pages sit on top of each other in one grid cell; switching only raises one (no re-layout: 117 ms -> ~1 ms)
         self.page_box = ttk.Frame(self.body); self.page_box.pack(fill='both', expand=True)
         self.page_box.rowconfigure(0, weight=1); self.page_box.columnconfigure(0, weight=1)
-        self.pages = {n: ttk.Frame(self.page_box) for n in ('queue', 'settings', 'about')}
+        self.pages = {n: ttk.Frame(self.page_box) for n in ('queue', 'settings', 'about', 'schedule')}
         for f in self.pages.values(): f.grid(row=0, column=0, sticky='nsew')
 
         # ==== Queue page: scenes, progress, actions
@@ -1255,6 +1258,8 @@ class App(Root):
         self._about_wrap = (al1, al2)
         box.bind('<Configure>', self._on_about_resize)
 
+        self.schedule = SchedulePage(self, self.pages['schedule'])
+
         self.skip_done.trace_add('write', lambda *_: self.update_eta())
         for var in (self.preset, self.capture):
             var.trace_add('write', lambda *_: self.update_eta())
@@ -1443,6 +1448,7 @@ class App(Root):
         self._style_horizon_chrome()
         self._draw_hbar()
         self._render_active_view()
+        if getattr(self, 'schedule', None): self.schedule.paint()
 
     def _refresh_btn_icons(self):
         """Redraw Pillow button glyph icons for the current theme (matches orange Accent.TButton and normal button fg)."""
@@ -1685,15 +1691,16 @@ class App(Root):
         self._open_row_menu(self._selected_path(), event.x_root, event.y_root)
 
     def show_page(self, name):
-        """Queue / Settings / About in the page area; the sidebar marks the open one."""
+        """Queue / Settings / About / Schedule in the page area; the sidebar marks the open one."""
         if name not in self.pages or self.page == name: return
         self.pages[name].tkraise()
         self.page = name
-        self.page_title.config(text=tr({'queue': 'Queue', 'settings': 'Settings', 'about': 'About'}[name]))
+        self.page_title.config(text=tr({'queue': 'Queue', 'settings': 'Settings', 'about': 'About', 'schedule': 'Schedule'}[name]))
         if hasattr(self, 'tele_bar'):
             if name == 'queue': self._sync_tele_visibility()
             else: self.tele_bar.pack_forget()
         self.side_colors()
+        if name == 'schedule': self.schedule.show()
 
     def toggle_sidebar(self):
         """The menu button: hide or show the sidebar (remembered in the settings, except when overriding auto-hide on a narrow window)."""
@@ -3023,8 +3030,11 @@ class App(Root):
         sel = set(self.tree.selection())
         rows = [f for f in self.files if not sel or self.rows.get(f) in sel]
         return [(m, f) for f in rows for m in self.out_mp4.get(f, []) if os.path.isfile(m)]
-    def open_youtube_dialog(self):
-        try: return YouTubeDialog(self, self.youtube_items())
+    def open_folder_path(self, folder):
+        if os.path.isdir(folder): open_path(folder)
+
+    def open_youtube_dialog(self, items=None):
+        try: return YouTubeDialog(self, self.youtube_items() if items is None else items)
         except Exception as e:
             log.exception('youtube dialog'); messagebox.showerror(tr('YouTube'), str(e)); return None
     def folder_values(self):
@@ -3780,8 +3790,10 @@ def clean_old_updates(dest=None):
     return freed
 
 def startup_cleanup():
-    """At start (in a thread): leftover render temp folders of crashed renders + installed update setups."""
+    """At start (in a thread): leftover render temp folders of crashed renders + installed update setups, and a channel
+    reading older than 30 days (3.59)."""
     try:
+        releases.cache()
         n, freed = rc.clean_stale_temp(); freed += clean_old_updates()
         if n or freed: log.info('cleanup: %d stale temp folder(s), %.1f MB freed', n, freed / 1048576)
     except Exception: log.exception('startup cleanup')

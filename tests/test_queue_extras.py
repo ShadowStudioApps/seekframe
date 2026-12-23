@@ -1,4 +1,5 @@
-"""Check frames button, time estimate, skip already rendered + Add folder, automatic .srt, end-of-queue notification.
+"""Check frames button (+ the Shorts safe zone on its sheet), time estimate, skip already rendered + Add folder, automatic
+.srt, end-of-queue notification.
 Usage: python tests/test_queue_extras.py      exit 0 = every check PASS, 1 = any FAIL
 Fixtures only (copied into a temp folder: the check writes <scene>.check.jpg next to the scene). Drives the real App with
 its window hidden; message boxes are recorded, app.notify is recorded (no real toast pops up), logs/config go to the temp
@@ -9,7 +10,8 @@ folder; software WebGL (swiftshader) like smoke_test.py.
   X7 GUI: skip on -> second run 'Skipped (up to date)', no _2; scene changed -> rendered again (_2); skip off -> _2
   X8 GUI: narrated render -> <scene>.srt next to the mp4   X9 GUI: notification at the end (text, folder), off = none
   X10 GUI: Check frames: OK scene -> sheet + OK; broken scene -> problems; asks while a render runs
-  X11 MCP: build_plan(skip_up_to_date=True) -> Skipped (up to date) + estimate_s   X12 Shadow.exe --check (cli_check)"""
+  X11 MCP: build_plan(skip_up_to_date=True) -> Skipped (up to date) + estimate_s   X12 Shadow.exe --check (cli_check)
+  X13 the check sheet: 16:9 row as before; Short tiles 462 wide with Google's safe zone (pure)   X14 GUI: that sheet fits CheckWindow"""
 import datetime, json, os, re, shutil, subprocess, sys, tempfile, threading, time, traceback
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT); sys.path.insert(0, HERE); sys.path.insert(0, os.path.join(ROOT, 'tools')); sys.path.insert(0, os.path.join(ROOT, 'tools', 'narrate'))
@@ -19,6 +21,9 @@ import render_core as rc
 os.environ['SHADOW_LANG'] = 'en'   # 3.20: the tests read the English texts
 import app
 import subtitles
+import no_dialogs
+REAL_NOTIFY = app.notify   # before block(): X5 drives the real toast code
+no_dialogs.block(app)      # no real dialog or toast, whatever a later step forgets to stub
 
 FIXT = os.path.join(ROOT, 'tests', 'fixtures')
 SW = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']
@@ -48,7 +53,6 @@ app.filedialog.askdirectory = lambda **k: asked_boxes.append(('askdirectory', k)
 app.filedialog.askopenfilename = lambda **k: ''
 app.filedialog.askopenfilenames = lambda **k: ()
 toasts = []
-REAL_NOTIFY = app.notify
 app.notify = lambda *a, **k: toasts.append(a)
 
 res = []
@@ -127,6 +131,45 @@ try:
         r = REAL_NOTIFY('Shadow test', 'not shown', TMP, show=False, wait=True)
         check('X5 Windows PowerShell builds the toast (WinRT types load, XML parses; not shown)', r is not None and r.returncode == 0 and 'toast ready' in r.stdout,
               (r.returncode, r.stderr[-300:]) if r else 'no powershell')
+
+    # ---------------------------------------------------------------- X13 the check sheet and the Shorts safe zone (pure)
+    import frame_check as fc
+    from PIL import Image, ImageChops, ImageDraw
+    def pic(w, h, t):   # a frame with detail everywhere and no red in it, so any tint changes it
+        im = Image.new('RGB', (w, h), (20, 60, 150)); dr = ImageDraw.Draw(im)
+        for i in range(0, h, 40): dr.line((0, i, w, i + 25), fill=(30, 140 + int(t), 60), width=9)
+        return im
+    def same(x, y): return x.size == y.size and ImageChops.difference(x, y).getbbox() is None
+    def old_row(name, frames):   # a row of the sheet as it was before the Shorts tiles: 260 px high, no tint
+        tiles = [im.resize((round(260 * im.width / im.height), 260)) for _, im in frames]
+        row = Image.new('RGB', (sum(x.width for x in tiles) + 8 * len(tiles), 290), (20, 20, 24)); x = 0; dr = ImageDraw.Draw(row)
+        for (t, _), tile in zip(frames, tiles):
+            row.paste(tile, (x, 30)); dr.text((x + 4, 8), f'{name}  t={t:.1f}s', fill=(230, 230, 230)); x += tile.width + 8
+        return row
+    check("X13 safe box of 1080x1920 = Google's diagram: 288 px top, 672 bottom, 48 left, 192 right", fc.safe_box(1080, 1920) == (48, 288, 888, 1248), fc.safe_box(1080, 1920))
+    for w, h in ((462, 821), (360, 640)):
+        tile = pic(w, h, 1); out = fc.shade_covered(tile); l, t, r, b = fc.safe_box(w, h)
+        outside = Image.new('L', (w, h), 255); ImageDraw.Draw(outside).rectangle((l, t, r - 1, b - 1), fill=0)
+        changed = ImageChops.difference(out, tile).convert('L').point(lambda v: 255 if v else 0)
+        check(f'X13 {w}x{h}: the safe part keeps its pixels, every pixel outside it is tinted or framed',
+              same(out.crop((l, t, r, b)), tile.crop((l, t, r, b))) and ImageChops.subtract(outside, changed).getbbox() is None,
+              ImageChops.subtract(outside, changed).getbbox())
+    f169 = [(t, pic(1920, 1080, t)) for t in (1.0, 5.0)]; f916 = [(t, pic(1080, 1920, t)) for t in (1.0, 5.0)]
+    both, wide = fc.sheet_image([('16:9', f169), ('9:16', f916)]), fc.sheet_image([('16:9', f169)])
+    ref = old_row('16:9', f169)
+    check('X13 the 16:9 part is pixel for pixel what it was', same(wide, ref) and same(both.crop((0, 0, ref.width, ref.height)), ref), (wide.size, ref.size, both.size))
+    lg = fc._legend(940).height
+    check('X13 a Short: tiles as wide as the 16:9 ones (462x821), tinted, under a legend line',
+          both.size == (940, 290 + lg + 30 + 821) and same(both.crop((0, both.height - 821, 462, both.height)), fc.shade_covered(f916[0][1].resize((462, 821))))
+          and not same(both.crop((0, 290, 940, 290 + lg)), Image.new('RGB', (940, lg), (20, 20, 24))), (both.size, lg))
+    flat = [(1.0, pic(1080, 608, 1))]
+    check('X13 a 9:16 pass of a scene that ignores h (landscape frames) is drawn as before: no tint, no legend',
+          same(fc.sheet_image([('9:16', flat)]), old_row('9:16', flat)))
+    narrow = fc.sheet_image([('9:16', f916[:1])])
+    check('X13 a one-tile sheet: the legend wraps to its width instead of being cut off', narrow.width == 470 and narrow.height > 821 + 30 + 3 * 30, narrow.size)
+    check('X13 no frames -> no sheet', fc.sheet_image([('16:9', [])]) is None)
+    check("X13 img.info['shorts'] says whether anything is tinted",
+          both.info['shorts'] and narrow.info['shorts'] and not wide.info['shorts'] and not fc.sheet_image([('9:16', flat)]).info['shorts'])
 
     # ---------------------------------------------------------------- GUI
     a = app.App(); a.withdraw(); a.folder_choice.set(app.FOLDER_NONE)   # these checks look at <out>\<scene>\ (Folder Auto: test_queue_logic / test_mcp_server)
@@ -235,11 +278,11 @@ try:
             check('X10 Check frames: OK scene -> ok, a_scene.check.jpg next to it (both formats: it reads h)', ok.get('ok') and ok.get('sheet') == os.path.join(S, 'a_scene.check.jpg')
                   and os.path.isfile(ok['sheet']), ok)
             try:
-                from PIL import Image
-                hgt = Image.open(ok['sheet']).height
-            except Exception as e: hgt = repr(e)
-            check('X10 the sheet has two rows (16:9 + 9:16)', hgt == 2 * (260 + 30), hgt)
+                with Image.open(ok['sheet']) as f0: size = f0.size
+            except Exception as e: size = repr(e)
+            check('X10 the sheet: a 16:9 row (260 px), the legend line, a 9:16 row of 462x821 tiles', size == (5 * 470, 290 + 38 + 851), size)
             check('X10 broken scene (no seek) -> problems reported', bad and not bad['ok'] and any('seek' in p for p in bad['problems']), bad)
+            check("X10 the result says it has tinted 9:16 tiles (CheckWindow's line depends on it)", ok.get('shorts') is True and not bad.get('shorts'), (ok, bad))
             check('X10 button enabled again after the check', str(a.check_btn.cget('state')) == 'normal', a.check_btn.cget('state'))
             # a render "running": it asks first; No = nothing starts
             asked = []; real_worker = a.worker
@@ -252,7 +295,29 @@ try:
             nxt()
         a.after(200, wait)
 
-    steps[:] = [x1_add_folder, x6_estimate, x7_skip, x8_srt, x10_check]
+    def x14_check_window():
+        import dialogs
+        r_ = dict(ok=True, sheet=os.path.join(S, 'a_scene.check.jpg'), problems=[], notes=[], shorts=True)   # the sheet X10 made
+        def texts(x): return [str(c.cget('text')) for c in x.winfo_children() if 'text' in c.keys()] + [s for c in x.winfo_children() for s in texts(c)]
+        line = 'Red on the 9:16 frames: the Shorts player may cover that area.'
+        k = a.winfo_fpixels('1i') / 96
+        w = dialogs.CheckWindow(a, A, r_)
+        got = (w.photo.width(), w.photo.height()) if w.photo else None; shown = w.top.winfo_viewable(); said = line in texts(w.top); w.close()
+        w = dialogs.CheckWindow(a, A, dict(r_, shorts=False)); silent = line not in texts(w.top); w.close()
+        check('X14 the window says in the app language what the red tint means, only when the sheet has tinted tiles', said and silent, (said, silent))
+        check('X14 CheckWindow shows the sheet with the Shorts row inside its limits (and stays hidden with the app)',
+              got and got[0] <= round(1100 * k) + 1 and got[1] <= a.winfo_screenheight() - round(320 * k) and not shown, (got, k, shown))
+        a.winfo_screenheight = lambda: 1080; a.winfo_fpixels = lambda s: 144.0   # a 1920x1080 screen at 150%
+        try:
+            w = dialogs.CheckWindow(a, A, r_); tall = (w.photo.width(), w.photo.height()); w.close()
+            one = os.path.join(TMP, 'one_row.jpg'); Image.new('RGB', (2350, 290)).save(one)
+            w = dialogs.CheckWindow(a, A, dict(r_, sheet=one, shorts=False)); flat = (w.photo.width(), w.photo.height()); w.close()
+        finally: del a.winfo_screenheight, a.winfo_fpixels
+        check('X14 1080 px screen at 150%: the tall sheet is shrunk to 600 px so the buttons stay on screen', tall == (1196, 600), tall)
+        check('X14 a 16:9-only sheet is shown as before (1650 px wide)', flat == (1650, 204), flat)
+        nxt()
+
+    steps[:] = [x1_add_folder, x6_estimate, x7_skip, x8_srt, x10_check, x14_check_window]
     a.after(100, nxt)
     killer = threading.Timer(900, lambda: os._exit(3)); killer.daemon = True; killer.start()
     a.mainloop()

@@ -16,6 +16,8 @@ try: sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 except Exception: pass
 os.environ['SHADOW_LANG'] = 'en'
 import render_core as rc, scene_paths as sp, youtube as yt
+import releases   # 3.59
+releases.refresh_channel = lambda *a, **k: []   # the dialog's reading: no network in this test
 
 fails = []
 def check(name, ok, info=''):
@@ -25,6 +27,8 @@ def check(name, ok, info=''):
 TMP = tempfile.mkdtemp(prefix='shadow_channel_')
 FIX = os.path.join(ROOT, 'tests', 'fixtures', 'webgl_min.html')
 yt.CLIENT_FILE = os.path.join(TMP, 'client.json'); yt.TOKENS_FILE = os.path.join(TMP, 'tokens.json')   # never the real sign-ins
+os.environ.update(SHADOW_UPLOADS=os.path.join(TMP, 'uploads.json'), SHADOW_SCHEDULE=os.path.join(TMP, 'schedule.json'),   # 3.59: nor the
+                  SHADOW_LOG=os.path.join(TMP, 'shadow.log'))   # owner's upload record or log
 META = 'CHANNEL: Bright Questions\n=== FULL ===\nTITLE: Why is the sea salty?\nAI: yes\n=== SHORT ===\nTITLE: Salty sea #shorts\n'
 try:
     ep = os.path.join(TMP, 'episodes', 'salty'); os.makedirs(ep)

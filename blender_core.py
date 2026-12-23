@@ -220,7 +220,7 @@ def preview(blend_path, frames=None, out=None, size=640, engine='scene', device=
     """check_frames for a .blend: a few frames in 16:9 and 9:16 at `size` px wide (draft samples) -> one contact sheet.
     frames: list of times like check_frames ('3', '25%', 'end-2'); default 3,25%,50%,75%,end-2.
     Returns dict(ok, sheet, problems, warnings, info{16:9, 9:16})."""
-    from PIL import Image, ImageDraw
+    from PIL import Image
     exe = find_blender(blender)
     if not exe: return dict(ok=False, sheet=None, problems=['Blender not found'], warnings=[], info={})
     spec = frames or ['3', '25%', '50%', '75%', 'end-2']
@@ -256,19 +256,12 @@ def preview(blend_path, frames=None, out=None, size=640, engine='scene', device=
         for m in meta.get('missing') or []:
             p = f'missing {m}'
             if p not in problems: problems.append(p)
-    sheet = None
+    sheet = None; shorts = False
     if rows:
-        th = 260; strips = []
-        for name, frames_ in rows:
-            tiles = [im.resize((round(th * im.width / im.height), th)) for _, im in frames_]
-            row = Image.new('RGB', (sum(t.width for t in tiles) + 8 * len(tiles), th + 30), (20, 20, 24)); x = 0; dr = ImageDraw.Draw(row)
-            for (t, _), tile in zip(frames_, tiles):
-                row.paste(tile, (x, 30)); dr.text((x + 4, 8), f'{name}  t={t:.1f}s', fill=(230, 230, 230)); x += tile.width + 8
-            strips.append(row)
-        W = max(r.width for r in strips); img = Image.new('RGB', (W, sum(r.height for r in strips)), (20, 20, 24)); y = 0
-        for r in strips: img.paste(r, (0, y)); y += r.height
+        from frame_check import sheet_image   # the same layout as the HTML check, Shorts safe zone included
+        img = sheet_image(rows); shorts = img.info['shorts']
         sheet = out or os.path.splitext(blend_path)[0] + '.check.jpg'; img.save(sheet, quality=88)
-    return dict(ok=not problems and bool(rows), sheet=sheet, problems=problems, warnings=warns, info=infos)
+    return dict(ok=not problems and bool(rows), sheet=sheet, problems=problems, warnings=warns, info=infos, shorts=shorts)
 
 
 _RANGE_PY = ("import bpy,json,sys;s=bpy.context.scene;f=s.render.fps/(s.render.fps_base or 1);"

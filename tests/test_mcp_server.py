@@ -227,7 +227,8 @@ async def m6_async(tmp, d):
     from mcp.client.stdio import stdio_client
     from mcp.client.stdio import get_default_environment
     # the environment a real MCP client gives the server (cut down: no PROGRAMFILES / LOCALAPPDATA), + the log in the temp folder
-    env = dict(get_default_environment(), SHADOW_LOG=os.path.join(tmp, 'shadow.log'))
+    env = dict(get_default_environment(), SHADOW_LOG=os.path.join(tmp, 'shadow.log'),
+               SHADOW_UPLOADS=os.path.join(tmp, 'uploads.json'), SHADOW_SCHEDULE=os.path.join(tmp, 'schedule.json'))   # 3.59
     real_log = os.path.join(os.path.expanduser('~'), 'shadow.log')
     before = os.path.getsize(real_log) if os.path.isfile(real_log) else None
     p = StdioServerParameters(command=sys.executable, args=[os.path.join(ROOT, 'tools', 'mcp_server.py')], env=env)
@@ -237,7 +238,7 @@ async def m6_async(tmp, d):
             await s.initialize()
             names = sorted(t.name for t in (await s.list_tools()).tools)
             want = sorted(['shadow_info', 'shadow_plan', 'shadow_render', 'shadow_progress', 'shadow_cancel', 'shadow_jobs',
-                           'shadow_check_frames', 'shadow_qc', 'shadow_outputs', 'shadow_youtube', 'shadow_upload_preview',
+                           'shadow_check_frames', 'shadow_qc', 'shadow_outputs', 'shadow_youtube', 'shadow_schedule', 'shadow_upload_preview',
                            'shadow_upload', 'shadow_upload_progress', 'shadow_upload_cancel',
                            'shadow_video_look', 'shadow_video_song', 'shadow_video_song_progress'])
             check('M6 stdio server lists the 17 tools', names == want, names)

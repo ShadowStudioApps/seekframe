@@ -10,7 +10,9 @@ Note: until the Google Cloud project passes YouTube's API audit, YouTube locks e
   python youtube.py upload video.mp4 [--meta metadata.txt] [--channel "Moon Shift"] [--privacy private|unlisted|public]
                     [--ai yes|no] [--thumbnail cover.jpg | --no-thumbnail] [--publish "2026-11-25 05:00 Sydney"]
 """
-import base64, datetime, hashlib, http.server, json, os, re, secrets, socket, sys, threading, time, urllib.error, urllib.parse, urllib.request, webbrowser
+import base64, datetime, hashlib, http.server, json, logging, os, re, secrets, socket, sys, threading, time, urllib.error, urllib.parse, urllib.request, webbrowser
+
+import releases
 
 HOME = os.path.expanduser('~')
 CLIENT_FILE = os.path.join(HOME, '.shadow_youtube_client.json')
@@ -186,8 +188,15 @@ def my_channel(access_token):
     return dict(id=items[0]['id'], title=items[0]['snippet']['title'])
 
 
+_TOKENS_LOCK = threading.RLock()   # 3.59: the release calendar reads channels while an upload may refresh the same file
+
+
 def access_token(channel_id, client=None):
     """A valid access token for a signed-in channel (refreshed when it is about to expire)."""
+    with _TOKENS_LOCK: return _access_token(channel_id, client)
+
+
+def _access_token(channel_id, client):
     t = load_tokens(); e = t.get(channel_id)
     if not e: raise YouTubeError(f'channel not signed in: {channel_id}')
     if e.get('access_token') and e.get('expires', 0) > time.time(): return e['access_token']
@@ -527,8 +536,52 @@ def add_to_playlist(video_id, channel_id, name):
     return pid
 
 
+def _get(channel_id, path, **query):
+    st, _, body = _req(f'{API}/{path}?' + urllib.parse.urlencode(query), headers={'Authorization': 'Bearer ' + access_token(channel_id)})
+    if st != 200: raise _api_error(st, body)
+    return json.loads(body)
+
+
+def list_uploads(channel_id, pages=2):
+    """3.59: the ids of the channel's newest uploads, private and scheduled ones too (its uploads playlist: 1 quota unit,
+    then 1 per page of 50; scope youtube.readonly)."""
+    items = _get(channel_id, 'channels', part='contentDetails', mine='true').get('items') or []
+    if not items: raise YouTubeError('this Google account has no YouTube channel')
+    playlist = items[0]['contentDetails']['relatedPlaylists']['uploads']
+    ids, token = [], ''
+    for _ in range(pages):
+        d = _get(channel_id, 'playlistItems', part='contentDetails', playlistId=playlist, maxResults='50', **({'pageToken': token} if token else {}))
+        ids += [i['contentDetails']['videoId'] for i in d.get('items') or []]
+        token = d.get('nextPageToken')
+        if not token: break
+    return ids
+
+
+def _duration(iso):
+    """'PT1H2M3S' -> seconds, or None."""
+    m = re.fullmatch(r'P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?', iso or '')
+    if not m or not any(m.groups()): return None
+    d, h, mi, sec = (int(x or 0) for x in m.groups())
+    return d * 86400 + h * 3600 + mi * 60 + sec
+
+
+def videos_by_id(channel_id, ids):
+    """3.59: what YouTube knows about these videos (videos.list, 1 quota unit per 50; deleted ones are not answered):
+    [dict(id, title, published_at, privacy, publish_at (scheduled), upload_status, duration (seconds), views)]."""
+    out = []
+    ids = list(dict.fromkeys(ids))
+    for i in range(0, len(ids), 50):
+        d = _get(channel_id, 'videos', part='snippet,status,contentDetails,statistics', id=','.join(ids[i:i + 50]))   # no maxResults with id
+        for v in d.get('items') or []:
+            sn, st, views = v.get('snippet') or {}, v.get('status') or {}, (v.get('statistics') or {}).get('viewCount')
+            out.append(dict(id=v['id'], title=sn.get('title', ''), published_at=sn.get('publishedAt'), privacy=st.get('privacyStatus'),
+                            publish_at=st.get('publishAt'), upload_status=st.get('uploadStatus'),
+                            duration=_duration((v.get('contentDetails') or {}).get('duration')), views=int(views) if views else None))
+    return out
+
+
 def prepare(mp4, channel=None, meta=None, privacy='private', candidates=(), overrides=None, meta_path=None, thumbnail=True, schedule=True,
-            captions=True, playlist=True, captions_ar=True):
+            captions=True, playlist=True, captions_ar=True, fresh=False):
     """Everything an upload will send, without sending it (upload_video and the MCP preview both use this):
     -> (channel dict, videos.insert body, thumbnail path or None, notes [str], extras dict(language, captions (.srt path or
     None), captions_ar (3.40: the .ar.srt path or None), playlist (title or None), ok (the sign-in has youtube.force-ssl))).
@@ -571,6 +624,12 @@ def prepare(mp4, channel=None, meta=None, privacy='private', candidates=(), over
     pl = ((playlist if isinstance(playlist, str) else m.get('playlist')) or None) if playlist else None
     ok = has_force_ssl(ch['id'])
     if (srt or ar or pl) and not ok: notes.append(SIGN_IN_AGAIN)
+    try:   # 3.59: what the release calendar knows (already uploaded, the slot taken...); fresh: read the channel first
+        why = releases.ensure_fresh(sys.modules[__name__], ch['id'], ch['title']) if fresh else None
+        if why: notes.append(f'The channel could not be read from YouTube, so this check may miss videos added in Studio: {why}')
+        notes += [releases.text(w) for w in releases.check_upload(mp4, ch, body['snippet']['title'], body['status'].get('publishAt'))]
+    except Exception:
+        logging.getLogger('shadow').warning('release check', exc_info=True)
     return ch, body, img, notes, dict(language=lang, captions=srt, captions_ar=ar, playlist=pl, ok=ok)
 
 
@@ -588,6 +647,11 @@ def upload_video(mp4, channel=None, meta=None, privacy='private', candidates=(),
     ch, body, img, _, ex = prepare(mp4, channel, meta, privacy, candidates, overrides, meta_path, thumbnail, schedule, captions, playlist,
                                    captions_ar)
     r = upload(mp4, ch['id'], body, progress, cancel)
+    try:   # 3.59: the release calendar's record (which file became which video), written before the extras; never fails the upload
+        releases.record(mp4, r['id'], ch['id'], ch['title'], body['snippet']['title'], body['status'].get('publishAt'),
+                        body['status'].get('privacyStatus'))
+    except Exception:
+        logging.getLogger('shadow').warning('upload record not written', exc_info=True)
     r.update(title=body['snippet']['title'], channel=ch['title'], publish_at=body['status'].get('publishAt'), thumb=None,
              language=ex['language'], captions=None, captions_ar=None, playlist=None)
     if img:

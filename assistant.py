@@ -23,7 +23,7 @@ import json, os, shutil, subprocess, sys, threading, time
 NOWIN = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 NL = '\n'
 SERVER = 'shadow'
-SAFE_TOOLS = [f'mcp__{SERVER}__shadow_{t}' for t in ('info', 'plan', 'render', 'progress', 'jobs', 'check_frames', 'qc', 'outputs',
+SAFE_TOOLS = [f'mcp__{SERVER}__shadow_{t}' for t in ('info', 'plan', 'render', 'progress', 'jobs', 'check_frames', 'qc', 'outputs', 'schedule',
                                                      'youtube', 'upload_preview', 'upload_progress', 'upload_cancel',
                                                      'video_look', 'video_song', 'video_song_progress')]   # video+song only makes new files
 ASK_TOOLS = [f'mcp__{SERVER}__shadow_{t}' for t in ('cancel', 'upload')]   # denied unless the owner clicks "Allow once"

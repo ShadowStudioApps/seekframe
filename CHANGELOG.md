@@ -3,6 +3,21 @@
 Every release is on the [Releases](../../releases) page with its `Seekframe-<version>-Setup.exe`. Installed copies update
 themselves: Seekframe shows **Update to vX.Y** when a new release is out.
 
+## 3.59
+- **Schedule** (new page in the sidebar): every signed-in channel on one calendar - public and scheduled videos, the next
+  free times in each channel's own rhythm, problems (two videos in one slot, a Short before its full video, copies, a video
+  still private after its publish time, a title that is a list of tags) and rendered episodes not uploaded yet, each with a
+  suggested time. *Refresh from YouTube* reads your channels (read-only).
+- **The YouTube dialog warns before an upload** when the file was already uploaded, the title is already on the channel, or
+  the publish time is taken or has passed. It reads the chosen channel first when the last reading is over 10 minutes old.
+  *Upload* asks before going on; *Use the next free time* moves this upload to a free slot (metadata.txt is not changed).
+- **Seekframe remembers what it uploaded** (`%USERPROFILE%\.shadow_uploads.json`; earlier uploads are read from the log once).
+- MCP: new read-only tool `shadow_schedule` (no approval needed in the Assistant panel).
+- **Check frames shows what the Shorts player may cover**: the 9:16 frames on the sheet are large now and tinted red
+  outside Google's safe zone for vertical ads (there is no official figure for ordinary Shorts, so red does not always
+  mean covered).
+- The captions and playlist boxes of the YouTube dialog were drawn below its buttons; they are above them now.
+
 ## 3.58
 - **New app icon.** Windows may keep showing the old one on a shortcut until its icon cache refreshes.
 

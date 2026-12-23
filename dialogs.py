@@ -1,10 +1,11 @@
 """The smaller windows of the Shadow app: YouTube... (YouTubeDialog), Narration... (NarrationDialog) and the Check frames
 result (CheckWindow), AI... (AIWindow, 3.19) and New video (AI) (NewVideoDialog, 3.19). Split out of app.py (3.16); app.py imports them back (app.YouTubeDialog etc.).
 They only use the App instance they are given and the helpers below - nothing from app.py's module state."""
-import logging, os, threading, webbrowser
+import logging, os, threading, time, webbrowser
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 import blender_core as bc
+import releases   # 3.59: what the channel already has (duplicates, taken slots) and the next free slot
 from scene_paths import scene_for_mp4
 from shadow_util import dark_titlebar, narrate_module, open_path, style_input, style_output
 from i18n import t as tr   # 3.20: what the user reads is translated (i18n.py)
@@ -19,6 +20,7 @@ class YouTubeDialog:
     def __init__(self, app, items):
         import youtube as ytm
         self.app, self.ytm, self.items, self.cancel, self.busy, self.last = app, ytm, [], threading.Event(), False, None
+        self.reading, self.read_errors = False, {}   # 3.59: the channel is read again before the check (read_channel)
         t = self.top = tk.Toplevel(app); t.title(tr('Upload to YouTube')); t.transient(app); t.minsize(640, 360)
         f = ttk.Frame(t, padding=14); f.pack(fill='both', expand=True)
         ttk.Label(f, text=tr('Channel')).grid(row=0, column=0, sticky='w')
@@ -27,8 +29,8 @@ class YouTubeDialog:
         ttk.Button(f, text=tr('Sign in...'), command=self.sign_in).grid(row=0, column=2, sticky='w')
         self.tree = ttk.Treeview(f, columns=('title', 'when', 'extras', 'status'), height=6)
         for c, w, txt in (('#0', 200, 'Video'), ('title', 240, 'Title (metadata.txt)'), ('when', 120, 'Publish'),
-                          ('extras', 190, 'Language / captions / playlist'), ('status', 170, 'Status')):
-            self.tree.heading(c, text=tr(txt)); self.tree.column(c, width=w, stretch=c != 'status')
+                          ('extras', 190, 'Language / captions / playlist'), ('status', max(170, round(app.winfo_fpixels('1i') * 1.5)), 'Status')):
+            self.tree.heading(c, text=tr(txt)); self.tree.column(c, width=w, stretch=c != 'status')   # status: room for '⚠ Already uploaded'
         self.tree.grid(row=1, column=0, columnspan=4, sticky='nsew', pady=10)
         self.tree.bind('<Double-1>', lambda e: self.open_selected())
         self.tree.bind('<<TreeviewSelect>>', lambda e: self.show_source())
@@ -45,18 +47,22 @@ class YouTubeDialog:
         ttk.Checkbutton(opt, text=tr('Schedule (PUBLISH: time)'), variable=self.sched).pack(side='left')
         # 3.38: English captions from <video>.srt and the PLAYLIST: playlist (both need the youtube.force-ssl sign-in)
         self.capt, self.plist = tk.BooleanVar(value=True), tk.BooleanVar(value=True)
-        opt2 = ttk.Frame(f); opt2.grid(row=8, column=0, columnspan=4, sticky='w', pady=(6, 0))
+        opt2 = ttk.Frame(f); opt2.grid(row=4, column=0, columnspan=4, sticky='w', pady=(6, 0))
         ttk.Checkbutton(opt2, text=tr('Upload captions (<video>.srt English, <video>.ar.srt Arabic)'), variable=self.capt).pack(side='left')
         ttk.Checkbutton(opt2, text=tr('Add to playlist (PLAYLIST:)'), variable=self.plist).pack(side='left', padx=12)
         self.ch_box.bind('<<ComboboxSelected>>', lambda e: self.scope_note())
-        ttk.Label(f, text=tr('Until Google approves the app (YouTube API audit), YouTube keeps API uploads Private.'),
-                  foreground='#888').grid(row=4, column=0, columnspan=4, sticky='w', pady=(6, 0))
-        self.bar = ttk.Progressbar(f, maximum=100); self.bar.grid(row=5, column=0, columnspan=4, sticky='we', pady=(10, 0))
-        self.msg = ttk.Label(f, text='', foreground='#888'); self.msg.grid(row=6, column=0, columnspan=4, sticky='w')
-        bt = ttk.Frame(f); bt.grid(row=7, column=0, columnspan=4, sticky='we', pady=(10, 0))
+        ttk.Label(f, text=tr('If your Google project has not passed the YouTube API audit, YouTube keeps API uploads Private.'),
+                  foreground='#888').grid(row=5, column=0, columnspan=4, sticky='w', pady=(6, 0))
+        self.warn = ttk.Label(f, text='', foreground='#d29922', wraplength=600, justify='left')   # 3.59: the release calendar's findings
+        self.warn.grid(row=6, column=0, columnspan=4, sticky='w', pady=(4, 0))
+        f.bind('<Configure>', lambda e: self.warn.config(wraplength=max(300, e.width - 40)))
+        self.bar = ttk.Progressbar(f, maximum=100); self.bar.grid(row=7, column=0, columnspan=4, sticky='we', pady=(10, 0))
+        self.msg = ttk.Label(f, text='', foreground='#888'); self.msg.grid(row=8, column=0, columnspan=4, sticky='w')
+        bt = ttk.Frame(f); bt.grid(row=9, column=0, columnspan=4, sticky='we', pady=(10, 0))
         ttk.Button(bt, text=tr('Add video...'), command=self.pick).pack(side='left')
         ttk.Button(bt, text=tr('Remove'), command=self.remove).pack(side='left', padx=6)
         self.studio_btn = ttk.Button(bt, text=tr('Open in Studio'), command=self.open_selected, state='disabled'); self.studio_btn.pack(side='left')
+        self.slot_btn = ttk.Button(bt, text=tr('Use the next free time'), command=self.use_free_slots, state='disabled'); self.slot_btn.pack(side='left', padx=6)
         ttk.Button(bt, text=tr('Close'), command=self.close).pack(side='right')
         self.up_btn = ttk.Button(bt, text=tr('Upload'), style='Accent.TButton', command=self.start); self.up_btn.pack(side='right', padx=6)
         f.columnconfigure(3, weight=1); f.rowconfigure(1, weight=1)
@@ -66,6 +72,9 @@ class YouTubeDialog:
         for mp4, scene in items: self.add(mp4, scene)
         if not self.items: self.msg.config(text=tr('Render first, or "Add video..." to pick mp4 files.'))
         else: self.auto_channel() or self.scope_note()
+        self.channel.trace_add('write', lambda *_: (self.read_channel(), self.check_all()))
+        self.sched.trace_add('write', lambda *_: self.check_all())
+        self.read_channel(); self.check_all()
 
     def refresh_channels(self, select=None):
         ch = self.ytm.channels(); names = [c['title'] for c in ch]
@@ -81,7 +90,8 @@ class YouTubeDialog:
         mp4 = os.path.normpath(mp4)   # the file picker gives C:/... - the same file must not be listed twice
         if any(os.path.normcase(i['mp4']) == os.path.normcase(mp4) for i in self.items): return
         scene = scene or scene_for_mp4(mp4, getattr(self.app, 'files', []))
-        it = dict(mp4=mp4, scene=scene, cands=[os.path.dirname(scene)] if scene else [], meta=None, src=None, result=None)
+        it = dict(mp4=mp4, scene=scene, cands=[os.path.dirname(scene)] if scene else [], meta=None, src=None, result=None,
+                  slot=None, issues=[])   # slot: a free time the owner chose with "Use the next free time"
         it['iid'] = self.tree.insert('', 'end', text=os.path.basename(mp4), values=('', '', 'Ready'))
         self.items.append(it); self.load_meta(it)
         meta = it['meta']
@@ -92,8 +102,85 @@ class YouTubeDialog:
         """(Re)read the row's metadata.txt from disk (also right before Upload: a file written after the dialog opened counts)."""
         it['meta'], it['src'] = self.ytm.metadata_for(it['mp4'], it['cands'])
         m = it['meta'] or {}
-        self.tree.set(it['iid'], 'title', m.get('title') or '(no metadata.txt: file name)'); self.tree.set(it['iid'], 'when', self.when_text(m))
+        self.tree.set(it['iid'], 'title', m.get('title') or '(no metadata.txt: file name)')
+        self.tree.set(it['iid'], 'when', self.when_text({'publish_at': it['slot']} if it['slot'] else m))
         self.tree.set(it['iid'], 'extras', self.extras_text(it))
+
+    ISSUES = {'same_file': 'Already uploaded', 'same_title': 'Title on the channel', 'slot_taken': 'Time taken',
+              'past': 'Time passed', 'tag_title': 'Check the title', 'clash': 'Same time'}
+
+    def _channel_dict(self):
+        return next((c for c in self.ytm.channels() if c['title'] == self.channel.get()), None)
+
+    def _title_of(self, it):
+        return (it['meta'] or {}).get('title') or os.path.splitext(os.path.basename(it['mp4']))[0]
+
+    def _time_of(self, it):
+        return (it['slot'] or (it['meta'] or {}).get('publish_at')) if self.sched.get() else None
+
+    def read_channel(self):
+        """3.59: a channel not read in the last 10 minutes is read again before the check (Studio may have scheduled videos
+        since). Upload and "Use the next free time" wait for it, at most 20 s."""
+        ch = self._channel_dict()
+        if not ch or self.busy or self.reading or ch['id'] in self.read_errors or not releases.stale(ch['id']): return
+        self.reading, self.read_errors[ch['id']] = True, ''   # one try per channel: no retry loop when it fails
+        self.up_btn.config(state='disabled'); self.slot_btn.config(state='disabled')
+        box, started = {}, time.monotonic()
+        th = threading.Thread(target=lambda: box.update(why=releases.ensure_fresh(self.ytm, ch['id'], ch['title'])), daemon=True)
+        th.start()
+        def poll():
+            if not self.top.winfo_exists(): return
+            if th.is_alive() and time.monotonic() - started < 20: self.app.after(100, poll); return
+            why = 'timeout' if th.is_alive() else box.get('why')
+            if why: self.read_errors[ch['id']] = tr('The channel could not be read from YouTube, so this check may miss videos added in Studio: {0}', why)
+            self.reading = False; self.up_btn.config(state='normal')
+            self.check_all(); self.read_channel()   # the channel may have been changed while reading
+        self.app.after(100, poll)
+
+    def check_all(self):
+        """3.59: before anything goes out: already uploaded, a title already on the channel, the time taken by another
+        episode or already passed (releases.check_upload + two episodes of this batch in one slot)."""
+        if self.busy: return []   # the Status column shows the running upload
+        ch = self._channel_dict()
+        todo = [i for i in self.items if not i['result']]
+        for it in todo:
+            it['issues'] = []
+            if ch:
+                try: it['issues'] = releases.check_upload(it['mp4'], ch, self._title_of(it), self._time_of(it))
+                except Exception: log.exception('release check')
+        for w in releases.batch_clashes([(i['mp4'], self._title_of(i), self._time_of(i)) for i in todo]):
+            for it in todo:
+                if self._title_of(it) == w['args'][2]: it['issues'].append(w)
+        for it in todo:
+            if self.tree.exists(it['iid']):
+                self.tree.set(it['iid'], 'status', '⚠ ' + tr(self.ISSUES[it['issues'][0]['kind']]) if it['issues'] else 'Ready')
+        lines = list(dict.fromkeys(f"{os.path.basename(it['mp4'])}: {releases.text(w, tr)}" for it in todo for w in it['issues']))
+        head = tr('Reading your channels from YouTube...') if self.reading else self.read_errors.get(ch['id'], '') if ch else ''
+        self.warn.config(text='\n'.join(x for x in (head, '\n'.join(lines[:4]), f'(+{len(lines) - 4})' if len(lines) > 4 else '') if x))
+        movable = ch and not self.reading and self.sched.get() and any(self._needs_time(i) for i in todo)
+        self.slot_btn.config(state='normal' if movable else 'disabled')
+        return lines
+
+    def _needs_time(self, it):
+        return not self._time_of(it) or any(w['kind'] in ('past', 'slot_taken', 'clash') for w in it['issues'])
+
+    def use_free_slots(self):
+        """The owner's click: give every episode that has no usable time the channel's next free slots (full + Short together)."""
+        ch = self._channel_dict()
+        if not ch or self.busy: return
+        todo = [i for i in self.items if not i['result']]
+        episodes = list(dict.fromkeys(releases.episode_of(i['mp4']) for i in todo if self._needs_time(i)))
+        planned = [releases.parse_time(self._time_of(i)) for i in todo
+                   if releases.episode_of(i['mp4']) not in episodes and self._time_of(i)]
+        rels = releases.releases(ch['id'], ch['title'], releases.cache(), releases.uploads())
+        slots = releases.suggest_slots(rels, episodes, planned)
+        if not slots:
+            self.msg.config(text=tr('No free time to suggest yet: open Schedule and press Refresh from YouTube.')); return
+        for it in todo:
+            slot = slots.get(releases.episode_of(it['mp4']))
+            if slot: it['slot'] = releases.iso(slot); self.tree.set(it['iid'], 'when', self.when_text({'publish_at': it['slot']}))
+        self.check_all()
+        self.msg.config(text=tr('New times set for this upload only (metadata.txt is not changed).'))
 
     def auto_channel(self):
         """3.39: CHANNEL: in the rows' metadata.txt picks the channel (matched by title to a signed-in one). Returns the
@@ -153,18 +240,19 @@ class YouTubeDialog:
 
     def pick(self):
         for p in filedialog.askopenfilenames(parent=self.top, filetypes=[('MP4 video', '*.mp4')], initialdir=self.app.out_dir.get()): self.add(p)
-        self.auto_channel()
+        self.auto_channel(); self.check_all()
 
     def remove(self):
         if self.busy: return
         sel = set(self.tree.selection())
         for it in [i for i in self.items if i['iid'] in sel]: self.tree.delete(it['iid']); self.items.remove(it)
+        self.check_all()
 
     def sign_in(self):
         if self.busy: return
         self.msg.config(text=tr('Sign in on the Google page that opened in your browser...'))
         def work():
-            try: ch = self.ytm.sign_in(); self.top.after(0, lambda: (self.refresh_channels(ch['title']), self.msg.config(text=tr('Signed in: {0}', ch['title']))))
+            try: ch = self.ytm.sign_in(); self.top.after(0, lambda: (self.read_errors.clear(), self.refresh_channels(ch['title']), self.msg.config(text=tr('Signed in: {0}', ch['title']))))
             except Exception as e: self.top.after(0, lambda e=e: self.msg.config(text=tr('Sign-in failed: {0}', e)))
         threading.Thread(target=work, daemon=True).start()
 
@@ -180,6 +268,9 @@ class YouTubeDialog:
         if bare and not self.ask('YouTube', 'No metadata.txt found for:\n\n' + '\n'.join(bare) +
                                  '\n\nThey would be uploaded with the file name as title and no description, tags or schedule. Upload them anyway?'):
             self.msg.config(text=tr('Put metadata.txt next to the video or its scene, then press Upload.')); return
+        found = self.check_all()
+        if found and not self.ask('YouTube', tr('Before uploading:') + '\n\n' + '\n'.join(found) + '\n\n' + tr('Upload anyway?')):
+            self.msg.config(text=tr('Not uploaded.')); return
         self.busy = True; self.cancel.clear(); self.up_btn.config(text=tr('Stop')); ch = self.channel.get()
         privacy, kids, ai, thumb, sched = self.privacy.get(), self.kids.get(), self.ai.get(), self.thumb.get(), self.sched.get()
         capt, plist = self.capt.get(), self.plist.get()
@@ -194,7 +285,7 @@ class YouTubeDialog:
                     self.top.after(0, lambda: self.bar.config(value=(n + d / max(t, 1)) * 100 / len(todo)))
                 try:
                     r = self.ytm.upload_video(it['mp4'], ch, it['meta'] or {}, privacy, progress=prog, cancel=self.cancel,
-                                              overrides=dict(kids=kids, privacy=privacy, ai=ai), meta_path=it['src'],
+                                              overrides=dict(kids=kids, privacy=privacy, ai=ai, **({'publish_at': it['slot']} if it['slot'] else {})), meta_path=it['src'],
                                               thumbnail=thumb, schedule=sched, captions=capt, playlist=plist, captions_ar=capt)
                     it['result'] = r; self.last = r; ok += 1
                     extra = (['scheduled'] if r.get('publish_at') else []) + (['thumbnail'] if r.get('thumb') == 'set' else [])
@@ -218,6 +309,8 @@ class YouTubeDialog:
                     self.studio_btn.config(state='normal')
                     self.msg.config(text=f'{ok} uploaded to {ch}. Double-click a row to open it in YouTube Studio.'
                                     + (f' {bad_thumb[-1]}' if bad_thumb else ''))
+                    page = getattr(self.app, 'schedule', None)   # 3.59: an upload started from the Schedule page shows there
+                    if page and getattr(self.app, 'page', '') == 'schedule': page.load()
             self.top.after(0, end)
         if wait: work()
         else: threading.Thread(target=work, daemon=True).start()
@@ -294,12 +387,16 @@ class CheckWindow:
                 from PIL import Image
                 with Image.open(res['sheet']) as f0: im = f0.copy()   # closed at once: an open file would stay locked on Windows
                 k = app.winfo_fpixels('1i') / 96
-                im.thumbnail((round(1100 * k), round(560 * k)))
+                # a sheet with Shorts tiles is tall: leave the screen room for the text and the buttons under it
+                im.thumbnail((round(1100 * k), min(round(560 * k), app.winfo_screenheight() - round(320 * k))))
                 buf = io.BytesIO(); im.save(buf, 'PNG')   # Tk reads PNG itself: no PIL.ImageTk needed
                 self.photo = tk.PhotoImage(master=t, data=base64.b64encode(buf.getvalue()).decode('ascii'), format='png')
                 ttk.Label(f, image=self.photo).pack(anchor='w')
             except Exception:
                 log.exception('check window image')
+        if self.photo and res.get('shorts'):   # the legend inside the sheet stays English: the CLI and MCP share that image
+            ttk.Label(f, text=tr('Red on the 9:16 frames: the Shorts player may cover that area.'),
+                      wraplength=round(1100 * app.winfo_fpixels('1i') / 96)).pack(anchor='w', pady=(8, 0))
         ok = res.get('ok')
         lines = (['OK: no page errors, seek(t) is pure.' if not bc.is_blend(path) else 'OK: no problems.'] if ok
                  else ['Problems:'] + [f'  • {p}' for p in res.get('problems') or []])

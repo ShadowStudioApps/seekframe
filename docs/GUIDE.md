@@ -56,6 +56,7 @@ The window has a **sidebar** on the left and the open page on the right. The ☰
 sidebar (Seekframe remembers it).
 
 - **Queue**: your scenes, the render options (Quality, Format, Sound, Capture, Blender), the Render buttons and the progress.
+- **Schedule**: every channel on one calendar (see [Schedule](#schedule)).
 - **New video**, **AI tools**, **YouTube...**, **Project** and **Assistant** open those windows or menus.
 - **Settings** (bottom):
   - *Save videos to*: the folder (buttons for This PC and *Network drive (NAS)...*; any other folder with Browse...), the Folder rule, and **Check access** (can Seekframe write there, how much space is free).
@@ -105,7 +106,7 @@ preview it, and press Delete to remove it.
 | **Add folder...** | Adds every `.html` / `.blend` in a folder. If scenes are only in subfolders, Seekframe asks before adding them. Dropping a folder does the same. |
 | **Remove** / **Clear** | Remove the selected rows / all rows (a running render is stopped first). |
 | **Preview** | Opens the scene in your browser (a `.blend` opens in Blender). |
-| **Check frames** | A quick look before a long render: a contact sheet of frames in 16:9 and 9:16, page errors, and whether the scene draws the same frame twice for the same time. Takes seconds. Results in a small window; the sheet is saved as `<scene>.check.jpg` next to the scene. |
+| **Check frames** | A quick look before a long render: a contact sheet of frames in 16:9 and 9:16, page errors, and whether the scene draws the same frame twice for the same time. The 9:16 frames are tinted where the Shorts player may cover them (Google's safe zone for vertical ads), so a hidden caption or label shows up before the render. Takes seconds. Results in a small window; the sheet is saved as `<scene>.check.jpg` next to the scene. |
 | **Narration...** | Attach a voice and word timings to the selected scene (see [Narration](#narration-and-captions)). |
 
 ## Options
@@ -280,8 +281,27 @@ description, tags and *Made for Kids* from a `metadata.txt` next to the video or
 AI-content label, the thumbnail Seekframe saved (or `THUMBNAIL:`) is set on the video, and a `PUBLISH:` date and time
 schedules it. A video added with *Add video...* uses the metadata.txt of its scene in the list; the file is read again
 when you press Upload, selecting a row shows which one it uses, and Seekframe asks before uploading a video without one.
-Sign in once per channel in your browser; uploads are Private by default. It needs a free one-time Google Cloud setup, and until that project passes
-YouTube's API audit, uploads stay Private: [YOUTUBE.md](YOUTUBE.md).
+Sign in once per channel in your browser; uploads are Private by default. It needs a free one-time Google Cloud setup; if that project has
+not passed YouTube's API audit, YouTube may keep uploads Private: [YOUTUBE.md](YOUTUBE.md).
+
+Before anything goes out, the dialog says when a file was already uploaded, the title is already on the channel, or the
+publish time is taken or has passed; **Upload** then asks first. **Use the next free time** gives this upload a free slot
+(metadata.txt stays as it is). For that it reads the chosen channel when the last reading is over 10 minutes old, and
+**Upload** waits the few seconds this takes.
+
+## Schedule
+
+**Schedule** (sidebar) shows your signed-in channels on one calendar: public and scheduled videos, dashed boxes for the
+next free times in each channel's own rhythm (how often and at what time you usually publish) and a dot when the Short goes
+out with its full video. Click a video to open it.
+
+- **Needs attention**: two full videos at one time, a Short before its full video, the same title twice, a video still
+  private after its publish time or one YouTube could not process, a title that looks like a list of tags, nothing
+  scheduled. **Open in Studio** goes to that video.
+- **Rendered, not uploaded yet**: episodes rendered in the last 30 days under *Save videos to* (`<channel>\<episode>\` with a
+  metadata.txt) that are not on the channel, with a suggested time. **Upload...** opens the YouTube dialog with them.
+- **Refresh from YouTube** reads your channels (read-only; the page also does it when the last reading is over an hour
+  old). Until then it shows only the uploads Seekframe made. A reading older than 30 days is deleted.
 
 ## Assistant panel and Claude
 
@@ -313,9 +333,11 @@ prints each step (exit code 0 = all fine). A `.shadow` file opens the window wit
 ## Settings, logs and privacy
 
 - Settings: `%USERPROFILE%\.shadow_renderer.json` (theme, Save to, options).
+- YouTube uploads Seekframe made: `%USERPROFILE%\.shadow_uploads.json`; the last channel reading for *Schedule*: `.shadow_schedule.json`.
 - Log: `%USERPROFILE%\shadow.log` - press **Open log**. A failed render also leaves `<scene>_<time>.log` in its folder.
 - **What goes online:** the update check (GitHub's public releases API, no account), whatever your scenes load themselves
-  (for example three.js from a CDN), and - only when you use the Assistant - your messages to Claude through Claude Code.
+  (for example three.js from a CDN), YouTube when you upload or the Schedule page reads your channels, and - only when you use
+  the Assistant - your messages to Claude through Claude Code.
   Nothing else is sent anywhere: no account, no analytics.
 
 ## Troubleshooting

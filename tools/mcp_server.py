@@ -7,7 +7,7 @@ resolve_audio, format_vertical, quality_check), so the files, folders, QC report
 Run:   python tools/mcp_server.py            (an MCP client starts it; it talks MCP on stdin/stdout)
 Test:  python tests/test_mcp_server.py
 Tools: shadow_info, shadow_plan, shadow_render, shadow_progress, shadow_cancel, shadow_jobs, shadow_check_frames,
-       shadow_qc, shadow_outputs; YouTube: shadow_youtube, shadow_upload_preview, shadow_upload, shadow_upload_progress,
+       shadow_qc, shadow_outputs; YouTube: shadow_youtube, shadow_schedule, shadow_upload_preview, shadow_upload, shadow_upload_progress,
        shadow_upload_cancel (youtube.py; preview first, upload after the owner's yes). Renders run one at a time in a background thread (jobs queue up); shadow_render
        returns at once with a job id, shadow_progress(wait_seconds=...) follows it.
 Logs go to ~/shadow.log (the same log as the GUI). Nothing is ever printed to stdout (that is the MCP channel).
@@ -255,6 +255,7 @@ class Runner:
 
 # ---------------------------------------------------------------- YouTube uploads (youtube.py; one at a time, background thread)
 import youtube as yt   # noqa: E402
+import releases          # noqa: E402  (3.59: the release calendar)
 
 # ---------------------------------------------------------------- 3.53 per-user secrets, upload approval
 APPROVAL_SECONDS = 15 * 60
@@ -317,6 +318,24 @@ def check_approval(approval, s):
         with open(used_file, 'w', encoding='utf-8') as f: json.dump(used, f)
     return None
 
+def schedule_view(data):
+    """releases.collect() for Claude: local time + UTC texts, the next free slots, problems, what waits to be uploaded."""
+    at = lambda x: None if x is None else f'{releases.when_text(x)} ({releases.iso(x)})'
+    since = data['now'] - releases.RECENT
+    channels = []
+    for row in data['rows']:
+        shown = sorted((r for r in row['rels'] if r['when'] and r['when'] >= since), key=lambda r: r['when'])
+        channels.append(dict(channel=row['title'], read_from_youtube=at(row['fetched']),
+                             videos=[dict(when=at(r['when']), state=r['state'], short=r['short'], title=r['title'], id=r['id']) for r in shown[-30:]],
+                             private_not_scheduled=[dict(title=r['title'], id=r['id']) for r in row['rels'] if r['state'] == 'private'][:10],
+                             problems=[releases.text(w) for w in row['warnings']], next_free_slots=[at(s) for s in row['free']]))
+    ready = [dict(channel=e['channel'], title=e['title'], files=e['mp4s'], planned=at(e['publish_at']), suggested=at(e['suggest']),
+                  problems=[releases.text(n) for n in e['notes']]) for e in data['ready']]
+    return dict(channels=channels, rendered_not_uploaded=ready,
+                note='Times are this PC\'s local time (UTC in brackets). PUBLISH: in metadata.txt takes the local time and the zone name. '
+                     'Channels never read from YouTube only show Seekframe\'s own uploads: call again with refresh=true.')
+
+
 def upload_settings(video, channel='', privacy='private', ai='auto', thumbnail='auto', publish='auto', meta='', scene=''):
     """The MCP choices -> youtube.prepare() arguments, then prepare(). -> dict(view for the client, args for upload_video).
     ai auto|yes|no; thumbnail auto|none|<path>; publish auto (PUBLISH: in metadata.txt) | none | a date+time text;
@@ -340,7 +359,8 @@ def upload_settings(video, channel='', privacy='private', ai='auto', thumbnail='
     thumb = False if thumbnail.lower() == 'none' else True if thumbnail.lower() == 'auto' else os.path.abspath(os.path.expanduser(thumbnail))
     cands = [os.path.dirname(os.path.abspath(scene))] if scene else []
     if m is None and not meta: m, mp = yt.metadata_for(video, cands)
-    ch, body, img, notes, ex = yt.prepare(video, channel or None, m if m is not None else {}, privacy, (), ov, mp, thumb, schedule)
+    ch, body, img, notes, ex = yt.prepare(video, channel or None, m if m is not None else {}, privacy, (), ov, mp, thumb, schedule,
+                                          fresh=True)   # 3.59: the notes compare with the channel as it is now
     s, st = body['snippet'], body['status']
     view = dict(video=video, size_mb=round(os.path.getsize(video) / 1048576, 1), channel=ch['title'], metadata=mp, title=s['title'],
                 description=s['description'][:300] + ('...' if len(s['description']) > 300 else ''), tags=s['tags'], category=s['categoryId'],
@@ -602,7 +622,24 @@ def build_server():
         try: yt.load_client(); client = None
         except yt.YouTubeError as e: client = str(e)
         return dict(channels=yt.channels(), client_ok=client is None, client_problem=client,
-                    note='Until the Google project passes YouTube\'s API audit, every API upload stays Private (also after a scheduled time).')
+                    note='If the Google project has not passed YouTube\'s API audit, every API upload stays Private (also after a scheduled time).')
+
+    @mcp.tool()
+    def shadow_schedule(refresh: bool = False, out_dir: str = '') -> dict:
+        """The release calendar (read-only): for every channel its scheduled and recently published videos, problems (two
+        episodes in one slot, a Short before its full video, copies, missed publish times, a title that is a list of tags...),
+        the next free slots in its own rhythm, and what is rendered but not uploaded. Call it before writing PUBLISH: in a
+        metadata.txt and before an upload. refresh=True reads the signed-in channels from YouTube first (a few quota units
+        each); otherwise the last reading and Seekframe's own upload record. out_dir: the Save to folder (default the app's)."""
+        errors = []
+        if refresh:
+            for c in yt.channels():
+                try: releases.refresh_channel(yt, c['id'], c['title'])
+                except Exception as e: errors.append(f"{c['title']}: {e}")
+        out = os.path.abspath(os.path.expanduser(out_dir)) if out_dir else default_out_dir()
+        view = schedule_view(releases.collect(yt, out))
+        if errors: view['errors'] = errors
+        return view
 
     @mcp.tool()
     def shadow_upload_preview(video: str, channel: str = '', privacy: str = 'private', ai: str = 'auto', thumbnail: str = 'auto',
@@ -716,7 +753,9 @@ def build_server():
     async def shadow_check_frames(scene: str, only: str = '', times: str = '', show_sheet: bool = True, engine: str = 'scene'):
         """Run tools/check_frames.py BEFORE a full render (seconds, not minutes): a contact sheet of frames in 16:9 and 9:16,
         page errors, and whether seek(t) is pure. only: '16:9' | '9:16' | '' (both). times: e.g. '3,25%,50%,75%,end-2'.
-        Writes <scene>.check.jpg next to the scene; show_sheet=True also returns the image itself.
+        Writes <scene>.check.jpg next to the scene; show_sheet=True also returns the image itself. On the sheet, 9:16 frames
+        are tinted red where the YouTube Shorts player may cover them (Google's safe zone for vertical ads): look for
+        captions and labels in the tint. The tint is on the sheet only, never in the scene or the video.
         A .blend: Blender renders those frames at 640 px with draft samples (engine: scene|eevee|cycles|workbench); missing
         textures / linked files are problems, "no 9:16 camera" is a note."""
         try:

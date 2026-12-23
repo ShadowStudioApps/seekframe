@@ -102,12 +102,13 @@ command. A render lives as long as the client keeps the server running.
 | `shadow_progress(job_id, wait_seconds)` | state, percent, each scene's status text (`Frames 120/900`, `Done · QC OK`), ETA per scene and for the whole job (`eta_s`, `eta`: "about 12 min · done ~15:40"), outputs, QC, warnings; `wait_seconds` (max 55) blocks until the job ends |
 | `shadow_cancel(job_id, current_only)` | Stop queue / Cancel current |
 | `shadow_jobs` | jobs of this server session |
-| `shadow_check_frames(scene, only, times, show_sheet)` | `tools/check_frames.py`: contact sheet (returned as an image), page errors, seek(t) purity |
+| `shadow_check_frames(scene, only, times, show_sheet)` | `tools/check_frames.py`: contact sheet (returned as an image; 9:16 frames are tinted where the Shorts player may cover them), page errors, seek(t) purity |
 | `shadow_qc(path, rerun, quality)` | read `.qc.txt` for an mp4 / folder; `rerun` checks the mp4 again |
 | `shadow_outputs(path or job_id)` | videos (size, duration, audio, QC status), QC reports, logs, thumbnails |
 | `shadow_video_look(video, song)` | 3.18: a finished video + its song (`<video>.mp3` next to it by default): contact sheet (as an image), motion every 0.5 s, cuts, loop point, the song's BPM / chorus and the automatic plan |
 | `shadow_video_song(video, song, mode, song_start, loop_end, out_dir, folder)` | renders it like the queue (Music folder, QC, thumbnail); `mode auto|chorus|loop|trim|as_is`, `-1` = the plan's value; follow with `shadow_video_song_progress(job_id, wait_seconds=50)` |
 | `shadow_youtube` | signed-in YouTube channels, whether the OAuth client file is there (setup: [YOUTUBE.md](YOUTUBE.md)) |
+| `shadow_schedule(refresh, out_dir)` | 3.59, read-only: every channel's scheduled and recent videos, problems, the next free times in its rhythm and what is rendered but not uploaded; `refresh=true` reads YouTube first. Use it before writing `PUBLISH:` |
 | `shadow_upload_preview(video, channel, privacy, ai, thumbnail, publish, meta, scene)` | what an upload WOULD send (title, description, tags, privacy, AI label, publish time UTC, thumbnail, notes); sends nothing |
 | `shadow_upload(same arguments, approval)` | uploads in the background, returns `upload_id`. Only after the owner approved the preview. `approval` comes from that preview: signed by the server, for exactly that upload, 15 minutes, once (it proves the preview matches, not that a person said yes - that is the client's permission prompt). Private by default |
 | `shadow_upload_progress(upload_id, wait_seconds)` | percent; when done the video link, Studio link, privacy, scheduled time, thumbnail result |
