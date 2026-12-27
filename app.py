@@ -21,6 +21,8 @@ from schedule_page import SchedulePage   # 3.59: every channel on one calendar
 # 3.16: these parts live in their own modules; their names are imported back so app.<name> works everywhere
 from scene_paths import *   # noqa: F401,F403  (names, folders, Format / Sound / Folder)
 from scene_paths import _WIN_RESERVED, _META_FOLDER, _META_LUFS   # noqa: F401
+import channels   # 3.60: channel profiles (New video)
+import shorts     # 3.60: the cut Short of a channel video
 from projects import *   # noqa: F401,F403  (.shadow project files)
 from projects import _rel   # noqa: F401
 from shadow_util import dark_titlebar, edit_bindings, narrate_module, open_path, style_input, style_output   # noqa: F401
@@ -162,7 +164,10 @@ def scene_duration_guess(scene_path, audio_file=None, narr=None):
     cannot be known (a .blend, or DURATION computed in code without an audio file)."""
     if bc.is_blend(scene_path): return None
     try:
-        with open(scene_path, encoding='utf-8', errors='replace') as fh: m = _DUR_RE.search(fh.read())
+        with open(scene_path, encoding='utf-8', errors='replace') as fh: html = fh.read()
+        cut = shorts.marked(html)   # a cut Short (3.60) still says the full video's DURATION
+        if cut: return float(cut['seconds'])
+        m = _DUR_RE.search(html)
         if m and float(m.group(1)) > 0: return float(m.group(1))
     except OSError: pass
     if narr:
@@ -1597,15 +1602,20 @@ class App(Root):
         if cname == 'status' and getattr(self, 'row_warnings', {}).get(f):
             self.show_row_warnings(f)
         elif cname == 'episode':
-            ep = episode_check(f)
+            ep = self._episode(f)
             if ep and ep['missing']:
                 self.show_episode_missing(f, ep)
+
+    def _episode(self, f):
+        """episode_check(), knowing what the channel's profile (New video, 3.60) asks for."""
+        p = channels.find(getattr(self, 'cfg_ai', {}).get('channels'), scene_channel(f))
+        return episode_check(f, arabic=p['arabic'] if p else True)
 
     def show_episode_missing(self, f=None, ep=None):
         """Open a small non-blocking themed window listing missing episode files (3.47)."""
         if f is None: f = self._selected_path()
         if not f: return None
-        ep = ep if ep is not None else episode_check(f)
+        ep = ep if ep is not None else self._episode(f)
         if not ep or not ep['missing']: return None
         old = getattr(self, '_ep_win', None)
         if old is not None:
@@ -1929,7 +1939,7 @@ class App(Root):
         tags = self.tree.item(iid, 'tags') or ('st_queued',)
         tag = tags[0]
         ws = list(getattr(self, 'row_warnings', {}).get(f) or [])
-        try: ep = episode_check(f)
+        try: ep = self._episode(f)
         except Exception: ep = None
         return dict(path=f, iid=iid, name=self._row_name(f), status=v[1], dur=v[2], audio=v[3], fmt=v[4],
                     time=v[5], folder=v[6], episode=v[7], tag=tag, warnings=ws, ep=ep)
@@ -2146,7 +2156,7 @@ class App(Root):
             self._select_path(f, add=bool(state & 0x0004), span=bool(state & 0x0001)); return
         if kind == 'warn' and f: self._select_path(f); self.show_row_warnings(f); return
         if kind == 'episode' and f:
-            self._select_path(f); ep = episode_check(f)
+            self._select_path(f); ep = self._episode(f)
             if ep and ep['missing']: self.show_episode_missing(f, ep)
             return
         if kind == 'card' and f: self._select_path(f)
@@ -2933,7 +2943,7 @@ class App(Root):
     def _episode_cell(self, f):
         """Episode column (3.47): Complete / Missing (n) for HTML scenes with CHANNEL:, else ''."""
         try:
-            ep = episode_check(f)
+            ep = self._episode(f)
             if ep is None: return ''
             return tr('Complete') if ep['complete'] else tr('Missing ({0})', len(ep['missing']))
         except Exception:

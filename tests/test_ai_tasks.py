@@ -151,6 +151,7 @@ try:
         json.dump({'words': [{'w': 'Why', 's': 0.3, 'e': 0.5}, {'w': 'blue', 's': 9.0, 'e': 9.6}]}, open(words, 'w'))
     def nv_edits(p, n):
         if p.endswith('.script.txt'): open(p, 'w', encoding='utf-8').write('Why is the sky blue? Because of tiny molecules.')
+        elif p.endswith('.plan.txt'): pass                 # no usable plan: the scene is made without one
         else:
             src = open(p, encoding='utf-8').read().replace('window.DURATION = 20;', 'window.DURATION = 11.5;')
             open(p, 'w', encoding='utf-8').write(src)

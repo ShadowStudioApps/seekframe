@@ -19,7 +19,7 @@ Seekframe touches and where it goes.
 | You use **Cloud...** or *Also upload finished videos to* | That cloud account | Folder listings you open, the files you pick (downloaded to `Videos\Seekframe cloud`), and the finished videos you chose to upload. |
 | You press **Get rclone** | GitHub (github.com/rclone/rclone releases) | A download of the official rclone release. No personal data. |
 | You use the Assistant panel | Anthropic, through your own installed Claude Code | Your chat messages. Only when you use that panel. |
-| You press **Make the video** in *New video (AI)* | Anthropic, through your own installed Claude Code | Your idea and the style and length you picked; Claude then reads the template scene and the narration it wrote in the new folder. The voice is made on your PC (Kokoro) and sends nothing. |
+| You press **Make the video** in *New video (AI)* | Anthropic, through your own installed Claude Code | Your idea and the style and length you picked, plus the text of that style's skill if it has one; Claude then reads the template scene and the narration it wrote in the new folder, and with *Second look* on, pictures of frames of the new video. The voice is made on your PC (Kokoro) and sends nothing. |
 | You press **Fix the scene** in *AI...* | Anthropic, through your own installed Claude Code | The problems shown in the window (including your own words), the scene file and the files it loads that Claude chooses to read. |
 | You press **Write YouTube text** in *AI...* | Anthropic, through your own installed Claude Code | A picture of 12 frames of that video, its file name, your note and the text of its scene. No YouTube or Google data is sent. |
 
@@ -62,6 +62,8 @@ Seekframe's use of information received from Google APIs adheres to the
 including the Limited Use requirements.
 
 ## Files on your computer
+
+Skills you add in *New video (AI)* are copied (the `SKILL.md` only) to `%USERPROFILE%\.shadow_skills`.
 
 Seekframe keeps its settings in `%USERPROFILE%\.shadow_renderer.json` and a log in `%USERPROFILE%\shadow.log`. Your scenes and
 videos stay where you put them.

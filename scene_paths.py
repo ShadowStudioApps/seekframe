@@ -145,11 +145,12 @@ def channel_files(scene_path):
     meta = scene_metadata(scene_path)
     return hits + srt + ([meta] if meta else [])
 
-def episode_check(scene_path):
+def episode_check(scene_path, arabic=True):
     """3.47: check whether an HTML scene's episode folder (one with CHANNEL: in metadata.txt) is complete.
     Returns None for non-HTML scenes or scenes without CHANNEL:.
     Checks: metadata.txt with TITLE:, thumbnails <name>_thumb_v*.jpg/.png (3, songs 2: video + Short), and (except songs: Moon Shift / Music)
     the Arabic captions <name>.ar.srt and <name>_shorts.ar.srt. Reuses scene_channel() and channel_files().
+    arabic=False: a channel profile that wants no Arabic captions.
     -> dict(channel, name, is_song, complete, missing)."""
     if not scene_path.lower().endswith(('.html', '.htm')): return None
     channel = scene_channel(scene_path)
@@ -175,7 +176,7 @@ def episode_check(scene_path):
     need = 2 if is_song else 3   # 3.48: a song folder holds one for the video and one for the Short (moonshift-cover-video)
     if len(thumbs) < need:
         missing.append(f'{name}_thumb_v*.jpg ({len(thumbs)}/{need})')
-    if not is_song:
+    if arabic and not is_song:
         bset = {b.lower() for b in basenames}
         for srt in (f'{name}.ar.srt', f'{name}_shorts.ar.srt'):
             if srt.lower() not in bset:

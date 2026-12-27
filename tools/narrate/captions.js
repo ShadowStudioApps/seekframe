@@ -19,8 +19,10 @@ window.Captions = (function () {
     const size = Math.round((o.vertical ? W * 0.085 : H * 0.075));
     const y = o.vertical ? H * 0.70 : H * (o.yh || 0.88);           // keeps clear of Shorts bottom UI (~20%)
     ctx.save(); ctx.font = `800 ${size}px ${o.font}`; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
-    const gapW = size * 0.28, ws = g.map(w => ctx.measureText(w.w).width);
+    const gapW = size * 0.42, ws = g.map(w => ctx.measureText(w.w).width);   // room for the outline + the bigger word
     const total = ws.reduce((a, b) => a + b, 0) + gapW * (g.length - 1); let x = (W - total) / 2;
+    const fit = Math.min(1, (W * 0.90) / total);                            // a long line shrinks instead of leaving the screen
+    ctx.translate(W / 2, y); ctx.scale(fit, fit); ctx.translate(-W / 2, -y);
     g.forEach((w, i) => {
       const active = t >= w.s && t < (g[i + 1] ? g[i + 1].s : w.e + o.hold), shown = t >= w.s || o.style === 'karaoke';
       if (shown) {

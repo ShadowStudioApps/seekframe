@@ -5,7 +5,11 @@ import logging, os, threading, time, webbrowser
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 import blender_core as bc
+import skills     # 3.60: the user's skills for New video (AI)
 import releases   # 3.59: what the channel already has (duplicates, taken slots) and the next free slot
+import job_progress   # 3.60: which step a New video job is at, how long is left
+import channels   # 3.60: channel profiles (New video)
+import channel_templates
 from scene_paths import scene_for_mp4
 from shadow_util import dark_titlebar, narrate_module, open_path, style_input, style_output
 from i18n import t as tr   # 3.20: what the user reads is translated (i18n.py)
@@ -473,7 +477,15 @@ class Working:
     def start(self):
         import time
         self.t0 = time.time()
+        self.bar.config(mode='indeterminate', value=0)
         self.bar.pack(side='left'); self.clock.pack(side='left', padx=(8, 0)); self.bar.start(12); self._tick()
+    def set(self, fraction):   # None = how far is unknown: the moving bar
+        moving = str(self.bar.cget('mode')) == 'indeterminate'
+        if fraction is None:
+            if not moving: self.bar.config(mode='indeterminate', value=0); self.bar.start(12)
+            return
+        if moving: self.bar.stop(); self.bar.config(mode='determinate')
+        self.bar.config(value=100 * fraction)
     def _tick(self):
         import time
         if self.t0 is None: return
@@ -680,38 +692,59 @@ class NewVideoDialog:
         ttk.Label(f, text=tr('Your idea (any language): what the video is about, and anything it must show or say')).grid(row=0, column=0, columnspan=3, sticky='w')
         self.idea = tk.Text(f, height=4, wrap='word', relief='solid', borderwidth=1, padx=8, pady=6, font='SunValleyBodyFont', undo=True); self.idea.grid(row=1, column=0, columnspan=3, sticky='nsew', pady=(2, 8))
         style_input(self.idea, app.theme == 'dark', hint=tr('Type or paste your idea here...'))   # 3.35: clearly a box to type in
-        self.style = tk.StringVar(value=app.cfg_ai.get('style') if app.cfg_ai.get('style') in ai_tasks.STYLES else next(iter(ai_tasks.STYLES)))
+        self.style = tk.StringVar(value=app.cfg_ai.get('style') if app.cfg_ai.get('style') in ai_tasks.styles() else next(iter(ai_tasks.STYLES)))
         self.length = tk.StringVar(value=app.cfg_ai.get('length') if app.cfg_ai.get('length') in ai_tasks.LENGTHS else '1 minute')
         self.voice = tk.BooleanVar(value=app.cfg_ai.get('voice', True))
         self.root = tk.StringVar(value=app.cfg_ai.get('dir') or os.path.join(os.path.expanduser('~'), 'Videos', 'Seekframe scenes'))
-        for r, (lbl, var, vals) in enumerate((('Style', self.style, list(ai_tasks.STYLES)), ('Length', self.length, list(ai_tasks.LENGTHS))), start=2):
+        combos = {}
+        ttk.Label(f, text=tr('Channel')).grid(row=2, column=0, sticky='w', pady=3)
+        self.channel_box = ttk.Combobox(f, state='readonly', width=34); self.channel_box.grid(row=2, column=1, sticky='w', padx=8)
+        ch = ttk.Frame(f); ch.grid(row=2, column=2, sticky='w', pady=(0, 3)); self.channel_btns = []
+        for text, cmd in (('Add channel...', self.add_channel), ('Edit...', self.edit_channel), ('Remove channel', self.remove_channel)):
+            b = ttk.Button(ch, text=tr(text), command=cmd); b.pack(side='left', padx=(0, 6)); self.channel_btns.append(b)
+        for r, (lbl, var, vals) in enumerate((('Style', self.style, ai_tasks.styles()), ('Length', self.length, list(ai_tasks.LENGTHS))), start=3):
             ttk.Label(f, text=tr(lbl)).grid(row=r, column=0, sticky='w', pady=3)
-            i18n.Combo(f, var, vals, width=34).grid(row=r, column=1, sticky='w', padx=8)
+            combos[lbl] = i18n.Combo(f, var, vals, width=34); combos[lbl].grid(row=r, column=1, sticky='w', padx=8)
+        self.style_box = combos['Style']
+        sk = ttk.Frame(f); sk.grid(row=3, column=2, sticky='w')   # 3.60: the user's own skills
+        ttk.Button(sk, text=tr('Add skill...'), command=self.add_skill).pack(side='left')
+        self.remove_skill_btn = ttk.Button(sk, text=tr('Remove skill'), command=self.remove_skill)
+        self.remove_skill_btn.pack(side='left', padx=(6, 0))
+        self.style.trace_add('write', lambda *_: self._skill_buttons()); self._skill_buttons()
         self.voice_py = getattr(app, 'ai_voice', None)
         self.voice_cb = ttk.Checkbutton(f, text=tr('English voice + word captions (Kokoro, free, on this PC)'), variable=self.voice)
-        self.voice_cb.grid(row=4, column=0, columnspan=2, sticky='w', pady=3)
-        self.voice_lbl = ttk.Label(f, text=tr('looking for the voice...'), foreground='#888'); self.voice_lbl.grid(row=4, column=2, sticky='w')
-        ttk.Label(f, text=tr('Save scenes in')).grid(row=5, column=0, sticky='w', pady=3)
-        ttk.Entry(f, textvariable=self.root).grid(row=5, column=1, sticky='we', padx=8)
-        ttk.Button(f, text=tr('Choose...'), command=self.choose_root).grid(row=5, column=2, sticky='w')
-        hold = ttk.Frame(f); hold.grid(row=6, column=0, columnspan=3, sticky='w', pady=8)
+        self.voice_cb.grid(row=5, column=0, columnspan=2, sticky='w', pady=3)
+        self.voice_lbl = ttk.Label(f, text=tr('looking for the voice...'), foreground='#888'); self.voice_lbl.grid(row=5, column=2, sticky='w')
+        ttk.Label(f, text=tr('Save scenes in')).grid(row=6, column=0, sticky='w', pady=3)
+        ttk.Entry(f, textvariable=self.root).grid(row=6, column=1, sticky='we', padx=8)
+        ttk.Button(f, text=tr('Choose...'), command=self.choose_root).grid(row=6, column=2, sticky='w')
+        hold = ttk.Frame(f); hold.grid(row=7, column=0, columnspan=3, sticky='w', pady=8)
         self.picker = AIPicker(hold, app, on_change=self._ai_hint); self.picker.frame.pack(anchor='w')
+        self.review = tk.BooleanVar(value=app.cfg_ai.get('review', True))   # 3.60: the second look
+        ttk.Checkbutton(hold, text=tr('Second look: the AI judges its own frames and improves them (better, slower)'), variable=self.review).pack(anchor='w', pady=(6, 0))
+        self.facts = tk.BooleanVar(value=app.cfg_ai.get('facts', True))   # 3.60: the one job that gets web search
+        ttk.Checkbutton(hold, text=tr('Check the facts on the web before the voice is made (the AI searches the internet)'), variable=self.facts).pack(anchor='w', pady=(2, 0))
         bt = ttk.Frame(hold); bt.pack(anchor='w', pady=(8, 0))
         self.go_btn = ttk.Button(bt, text=tr('Make the video'), style='Accent.TButton', command=self.start); self.go_btn.pack(side='left')
         self.stop_btn = ttk.Button(bt, text=tr('Stop'), command=self.stop, state='disabled'); self.stop_btn.pack(side='left', padx=(6, 0))
         self.hint_lbl = ttk.Label(bt, text='', foreground='#888'); self.hint_lbl.pack(side='left', padx=(10, 0)); self._ai_hint()
-        sr = ttk.Frame(f); sr.grid(row=7, column=0, columnspan=3, sticky='w')
-        self.working = Working(sr); self.working.frame.pack(side='left')
-        self.status = ttk.Label(sr, text=''); self.status.pack(side='left', padx=(8, 0))
-        self.out = tk.Text(f, height=12, wrap='word', state='disabled', relief='solid', borderwidth=1, padx=8, pady=6, font='SunValleyBodyFont'); self.out.grid(row=8, column=0, columnspan=3, sticky='nsew', pady=(4, 0))
+        sr = ttk.Frame(f); sr.grid(row=8, column=0, columnspan=3, sticky='w')
+        self.job = None   # job_progress.Job while a video is being made
+        self.line = ttk.Frame(sr); self.line.pack(anchor='w')
+        self.step_lbl = ttk.Label(sr, text='', justify='left')
+        self.working = Working(self.line); self.working.frame.pack(side='left')
+        self.status = ttk.Label(self.line, text=''); self.status.pack(side='left', padx=(8, 0))
+        self.out = tk.Text(f, height=12, wrap='word', state='disabled', relief='solid', borderwidth=1, padx=8, pady=6, font='SunValleyBodyFont'); self.out.grid(row=9, column=0, columnspan=3, sticky='nsew', pady=(4, 0))
         style_output(self.out, app.theme == 'dark')   # the progress log: flat, nothing to type in
-        f.rowconfigure(8, weight=1)
-        ab = ttk.Frame(f); ab.grid(row=9, column=0, columnspan=3, sticky='e', pady=(10, 0))
+        f.rowconfigure(9, weight=1)
+        ab = ttk.Frame(f); ab.grid(row=10, column=0, columnspan=3, sticky='e', pady=(10, 0))
         self.check_btn = ttk.Button(ab, text=tr('Check frames'), command=self.check, state='disabled'); self.check_btn.pack(side='left')
         self.folder_btn = ttk.Button(ab, text=tr('Open folder'), command=self.open_folder, state='disabled'); self.folder_btn.pack(side='left', padx=(6, 0))
         ttk.Button(ab, text=tr('Close'), command=self.close).pack(side='left', padx=(6, 0))
         t.protocol('WM_DELETE_WINDOW', self.close); t.bind('<Escape>', lambda e: self.close())
         dark_titlebar(t, app.theme == 'dark')
+        self.channel_box.bind('<<ComboboxSelected>>', lambda e: self.pick_channel(self.channel_box.current()))
+        self.channel = None; self.show_channels(app.cfg_ai.get('channel'))
         t.after(150, lambda: t.winfo_exists() and self.idea.focus_set())   # the cursor starts in the idea box
         if self.voice_py is None:   # finding a Python with Kokoro takes a few seconds: not on the UI thread
             threading.Thread(target=lambda: self.q.put(('voice', ai_tasks.find_voice_python(app.cfg_ai.get('voice_python')))), daemon=True).start()
@@ -719,16 +752,97 @@ class NewVideoDialog:
             self.q.put(('voice', self.voice_py or None))
         self._poll()
 
+    # ---------------------------------------------------------------- channels (3.60)
+    def show_channels(self, name=None):
+        """Fill the list and choose `name` ('' / unknown = no channel)."""
+        self.channels = channels.load(self.app.cfg_ai.get('channels'))
+        self.channel_box.config(values=[tr('No channel')] + [p['name'] for p in self.channels])
+        names = [p['name'] for p in self.channels]
+        self.pick_channel(names.index(name) + 1 if name in names else 0, opening=self.channel is None and name not in names)
+    def general_dir(self):
+        """Where scenes go without a channel (and for a channel with no folder of its own)."""
+        return self.app.cfg_ai.get('dir') or os.path.join(os.path.expanduser('~'), 'Videos', 'Seekframe scenes')
+    def pick_channel(self, index, opening=False):
+        """0 = no channel. A channel fills in its Style and folder; both can still be changed for one video."""
+        was, self.channel = self.channel, self.channels[index - 1] if index > 0 else None
+        self.channel_box.current(max(0, index))
+        for b in self.channel_btns[1:]: b.config(state='normal' if self.channel else 'disabled')
+        if self.channel:
+            if self.channel['style'] in self.ai.styles(): self.style.set(self.channel['style'])
+            self.root.set(self.channel['dir'] or self.general_dir())
+        elif was:   # back to the folder used without a channel
+            self.root.set(self.general_dir())
+        if not opening:
+            self.app.cfg_ai['channel'] = self.channel['name'] if self.channel else ''; self.app.save()
+    def add_channel(self):
+        return ChannelDialog(self, None)
+    def edit_channel(self):
+        return ChannelDialog(self, self.channel) if self.channel else None
+    def save_channel(self, profile, old=None):
+        kept = [p for p in self.channels if p['name'] != old]
+        at = next((i for i, p in enumerate(self.channels) if p['name'] == old), len(kept))
+        kept.insert(at, profile)
+        self.app.cfg_ai['channels'] = kept; self.app.save()
+        self.channel = None; self.show_channels(profile['name'])
+        self.app.refresh_audio()
+    def remove_channel(self):
+        p = self.channel
+        if not p or not messagebox.askyesno(tr('Remove channel'), tr('Remove the channel "{0}" from Seekframe? Its videos and folders are not touched.', p['name']), parent=self.top): return
+        self.app.cfg_ai['channels'] = [x for x in self.channels if x['name'] != p['name']]
+        self.show_channels(''); self.app.refresh_audio()
+
     def choose_root(self):
         d = filedialog.askdirectory(parent=self.top, initialdir=self.root.get())
         if d: self.root.set(d)
+    def _skill_buttons(self):   # only an added skill can be removed
+        self.remove_skill_btn.config(state='disabled' if self.style.get() in self.ai.STYLES else 'normal')
+    def _say(self, text, bad=False):
+        self.status.config(text=text, foreground='#f85149' if bad else '#3fb950')
+    def add_skill(self):
+        start = os.path.join(os.path.expanduser('~'), '.claude', 'skills')
+        d = filedialog.askdirectory(parent=self.top, title=tr('Choose a skill folder (it has a SKILL.md)'),
+                                    initialdir=start if os.path.isdir(start) else os.path.expanduser('~'))
+        if not d: return None
+        try:
+            name = skills.source_of(d)[1]
+            if not messagebox.askyesno(tr('Add skill...'), tr('The AI follows the instructions written in a skill. Add only skills you trust.\n\nAdd "{0}"?', name), parent=self.top):
+                return None
+            name = skills.add(d, reserved=self.ai.STYLES)
+        except ValueError:
+            self._say(tr('That folder has no usable SKILL.md (missing, empty or too large).'), bad=True); return None
+        except OSError as e:
+            self._say(tr('Cannot add that skill: {0}', e), bad=True); return None
+        self.style_box.set_values(self.ai.styles()); self.style.set(name); self._say(tr('Skill added: {0}', name))
+        return name
+    def remove_skill(self):
+        name = self.style.get()
+        if name in self.ai.STYLES: return
+        if not messagebox.askyesno(tr('Remove skill'), tr('Remove the skill "{0}" from Seekframe? The folder it came from is not touched.', name), parent=self.top): return
+        skills.remove(name)
+        self.style_box.set_values(self.ai.styles()); self.style.set(next(iter(self.ai.STYLES))); self.status.config(text='')
     def write(self, s, clear=False):
         self.out.config(state='normal')
         if clear: self.out.delete('1.0', 'end')
         self.out.insert('end', s); self.out.see('end'); self.out.config(state='disabled')
     def busy(self, on):
         self.go_btn.config(state='disabled' if on else 'normal'); self.stop_btn.config(state='normal' if on else 'disabled')
-        (self.working.start if on else self.working.stop)(); self.picker.lock(on)
+        if on: self.working.start(); self.step_lbl.config(text=''); self.step_lbl.pack(anchor='w', before=self.line)
+        else: self.working.stop(); self.step_lbl.pack_forget()
+        self.picker.lock(on)
+    def show_step(self):
+        s = self.job and self.job.state()
+        if not s: return
+        self.working.set(None if s['fraction'] is None else max(0.02, s['fraction']))
+        text = tr('Step {0} of {1}: {2}', s['step'], s['of'], tr(job_progress.LABELS[s['key']]))
+        if s['percent'] is None: more = tr('no time estimate yet: Seekframe learns it from this video')
+        elif s['over']: more = tr('longer than usual')
+        elif s['left'] < 60: more = tr('{0}% - less than a minute left', s['percent'])
+        else: more = tr('{0}% - about {1} min left', s['percent'], int(s['left'] / 60 + 0.5))
+        text += '  -  ' + more
+        if s['key'] != 'voice' and s['quiet'] >= 180:
+            q = int(s['quiet'])
+            text += '\n' + tr('Nothing new from {0} for {1} (a long step can be quiet).', self.ai.ai_name(self.engine), f'{q // 60}:{q % 60:02d}')
+        if self.step_lbl.cget('text') != text: self.step_lbl.config(text=text)
     def _ai_hint(self):
         if hasattr(self, 'hint_lbl'):
             self.hint_lbl.config(text=tr('{0} writes the script and the scene; Seekframe makes the voice and checks every frame.', self.ai.ai_name()))
@@ -740,7 +854,10 @@ class NewVideoDialog:
         root = self.root.get().strip()
         try: os.makedirs(root, exist_ok=True)
         except OSError as e: self.status.config(text=tr('Cannot use that folder: {0}', e), foreground='#f85149'); return None
-        self.app.cfg_ai.update(style=self.style.get(), length=self.length.get(), voice=self.voice.get(), dir=root)
+        channel = dict(self.channel) if self.channel else None
+        self.app.cfg_ai.update(style=self.style.get(), length=self.length.get(), voice=self.voice.get(), review=self.review.get(), facts=self.facts.get())
+        if not channel: self.app.cfg_ai['dir'] = root   # a channel's folder never becomes the general one
+        self.app.save()
         voice_py = self.voice_py if self.voice.get() else None
         self.busy(True); self.write('', clear=True); self.result = None
         self.check_btn.config(state='disabled'); self.folder_btn.config(state='disabled')
@@ -748,11 +865,33 @@ class NewVideoDialog:
         if check is None:
             import frame_check
             kw = dict(getattr(self.app, 'check_kw', {}))
-            check = lambda p, cancel=None: frame_check.check(p, cancel=cancel, **kw)
+            check = lambda p, cancel=None: frame_check.check(p, cancel=cancel, sound=True, **kw)
+        review = None
+        if self.review.get():   # tests give app.ai_review; with a stand-in check there are no real frames to judge
+            review = getattr(self.app, 'ai_review', None)
+            if review is None and getattr(self.app, 'ai_check', None) is None:
+                import functools, quality, frame_check
+                narrate = narrate_module()
+                full = functools.partial(frame_check.check, **dict(getattr(self.app, 'check_kw', {})))   # takes times / keep_frames
+                review = lambda scene, wav, words, duration: quality.review_shots(scene, wav, words, duration, check=full, narrate=narrate)
         self.task = self.ai.Task(root, (), on_event=lambda *e: self.q.put(('ev',) + e), lang='the language of the idea',
                                  **dict(getattr(self.app, 'ai_task_kw', {})))
-        args = dict(style=self.style.get(), seconds=self.ai.LENGTHS[self.length.get()], voice=bool(voice_py), voice_py=voice_py,
-                    task=self.task, check=check, progress=lambda s: self.q.put(('status', s)))
+        seconds = self.ai.LENGTHS[self.length.get()]; self.engine = self.ai.ENGINE
+        self.times_key = job_progress.key(self.engine, seconds, bool(voice_py), review is not None)
+        facts = bool(voice_py) and self.facts.get()
+        self.job = job_progress.Job(job_progress.plan(bool(voice_py), review is not None, channel is not None, bool(voice_py) and seconds > 60,
+                                                      shots=True, facts=facts),
+                                    job_progress.expected(self.times_key, self.app.cfg_ai.get('timings')))
+        args = dict(style=self.style.get(), seconds=seconds, voice=bool(voice_py), voice_py=voice_py, shots=True, fact_check=facts,
+                    task=self.task, check=check, review=review, progress=lambda s: self.q.put(('status', s)),
+                    stage=lambda k: self.q.put(('stage', k)), channel=channel)
+        if channel:   # its 3 thumbnails; tests give app.ai_shoot (a stand-in check draws nothing to take them from)
+            shoot = getattr(self.app, 'ai_shoot', None)
+            if shoot is None and getattr(self.app, 'ai_check', None) is None:
+                import functools, frame_check
+                shoot = functools.partial(frame_check.thumbnails, **dict(getattr(self.app, 'check_kw', {})))
+            args['shoot'] = shoot
+        self.made_for = channel
         if getattr(self.app, 'ai_voice_maker', None): args['voice_maker'] = self.app.ai_voice_maker
         def run():
             try: r = self.ai.new_video(idea, root, **args)
@@ -762,12 +901,52 @@ class NewVideoDialog:
         self.thread = threading.Thread(target=run, daemon=True); self.thread.start()
         return self.thread
 
+    def show_facts(self, r):
+        """What the web check found; without one, what the AI itself was unsure of (from memory)."""
+        c = r.get('checked') or {}
+        lines = ''.join(f'- {tr("Wrong") if k == "WRONG" else tr("Not confirmed")}: {said} -> {note}' + (f'  {src}' if src else '') + '\n'
+                        for k, said, note, src in c.get('items') or [])
+        if c.get('state') == 'ok': self.write('\n' + tr('Facts checked on the web: nothing to correct.') + '\n')
+        elif c.get('state') == 'corrected': self.write('\n' + tr('Facts checked on the web. The narration was corrected:') + '\n' + lines)
+        elif c.get('state') == 'found': self.write('\n' + tr('Facts to check before publishing:') + '\n' + lines)
+        else:
+            if c: self.write('\n' + tr('The facts were not checked on the web: {0}', tr(c.get('why') or '')) + '\n')
+            if r.get('facts'): self.write('\n' + tr('Facts to check before publishing:') + '\n' + r['facts'].strip() + '\n')
+
     def done(self, r):
         self.busy(False); self.result = r
+        job, self.job = self.job, None
+        if job and r.get('ok') and not self.task.stopped:   # only a finished video says how long the steps take
+            job.close()
+            cut = {'skipped': ('look', 'improve'), 'kept first version': ('improve',)}.get(r.get('review'), ())
+            if r.get('publish') == 'failed': cut += ('text',)   # a quick refusal is not how long the texts take
+            if (r.get('checked') or {}).get('state') == 'skipped': cut += ('facts',)
+            if not r.get('plan'): cut += ('plan',)
+            took = {k: v for k, v in job.took.items() if k not in cut}
+            self.app.cfg_ai['timings'] = job_progress.learn(self.app.cfg_ai.get('timings'), self.times_key, took); self.app.save()
         if r.get('summary'): self.write('\n\n' + r['summary'].strip() + '\n')
+        self.show_facts(r)
+        second = {'approved': tr('Second look: the reviewer approved the video.'),
+                  'improved': tr('Second look: the scene was changed after these remarks. Watch it: not every point may be solved.'),
+                  'kept first version': tr('Second look: the change did not pass the checks, so the first version was kept.'),
+                  'skipped': tr('Second look: it could not run; the video was not reviewed.')}
+        if r.get('review'): self.write('\n' + second[r['review']] + '\n' + ((r.get('verdict') or '').strip() + '\n' if r.get('verdict') else ''))
+        if self.made_for and r.get('publish'):
+            name = self.made_for['name']
+            done = {'written': tr('YouTube text written for {0} (metadata.txt).', name),
+                    'no subtitles': tr('metadata.txt is written, but the Arabic subtitles failed: add them before uploading.'),
+                    'failed': tr('The YouTube text could not be written: use AI... > Write YouTube text after rendering.')}[r['publish']]
+            if r['publish'] == 'written' and self.made_for['arabic'] and r.get('words'): done += ' ' + tr('Arabic subtitles are ready.')
+            self.write('\n' + done + '\n')
+        if r.get('short'): self.write(tr('The Short was cut and is in the queue too.') + '\n')
+        if r.get('short_note'): self.write(tr('The Short could not be cut: render the full scene in 9:16 instead.') + '\n')
+        if r.get('thumbs'): self.write(tr('Thumbnails saved next to the scene: {0}', len(r['thumbs'])) + '\n')
+        if r.get('thumb_notes'): self.write(tr('Check the thumbnails:') + '\n' + '\n'.join(f'- {x}' for x in r['thumb_notes']) + '\n')
         scene = r.get('scene')
         if scene and os.path.isfile(scene) and r.get('ok'):
-            self.app._add(scene); self.app.refresh_audio()
+            self.app._add(scene)
+            if r.get('short'): self.app._add(r['short'])
+            self.app.refresh_audio()
             self.status.config(text=f'Ready: {os.path.basename(scene)} is in the queue ({r.get("duration")} s'
                                + (', with voice + captions' if r.get('words') else '') + '). Look at it, then Render.', foreground='#3fb950')
         elif scene and os.path.isfile(scene):
@@ -789,14 +968,19 @@ class NewVideoDialog:
         try:
             while True:
                 m = self.q.get_nowait()
-                if m[0] == 'status': self.status.config(text=m[1], foreground='')
+                if m[0] == 'status':
+                    if self.job: self.job.sign()   # Seekframe's own work (voice, checks) is not the AI being silent
+                    self.status.config(text=m[1], foreground='')
                 elif m[0] == 'voice':
                     self.voice_py = m[1]
                     if m[1]: self.voice_lbl.config(text=tr('voice found'))
                     else:
                         self.voice.set(False); self.voice_cb.config(state='disabled')
                         self.voice_lbl.config(text=tr('not installed: music only (see the guide to add a voice)'))
+                elif m[0] == 'stage':
+                    if self.job: self.job.stage(m[1])
                 elif m[0] == 'ev':
+                    if self.job: self.job.sign()
                     if m[1] == 'text': self.write(m[2])
                     elif m[1] == 'tool': self.write(f'\n[{m[2]}]\n')
                     elif m[1] == 'denied': self.write(f'\n[refused: {m[2]}]\n')
@@ -807,7 +991,7 @@ class NewVideoDialog:
         except Exception:
             log.exception('new video window')
         try:
-            if self.top.winfo_exists(): self.top.after(150, self._poll)
+            if self.top.winfo_exists(): self.show_step(); self.top.after(150, self._poll)
         except tk.TclError:
             pass
     def stop(self):
@@ -816,6 +1000,76 @@ class NewVideoDialog:
     def close(self):
         if self.thread and self.thread.is_alive(): self.stop()
         self.top.destroy()
+
+
+class ChannelDialog:
+    """New video > Add channel... / Edit... (3.60): one channel profile (channels.py), saved in the app's settings."""
+    def __init__(self, parent, profile=None):
+        self.parent, self.old = parent, profile['name'] if profile else None
+        p = profile or dict(name='', dir=parent.general_dir(), style=parent.style.get(), ending='', arabic=False, kids=False, ai=True,
+                            category='27', template='')
+        app = parent.app
+        t = self.top = tk.Toplevel(parent.top); t.title(tr('Edit channel') if profile else tr('Add channel...')); t.transient(parent.top)
+        t.resizable(False, False)
+        f = ttk.Frame(t, padding=14); f.pack(fill='both', expand=True)
+        self.name, self.dir = tk.StringVar(value=p['name']), tk.StringVar(value=p['dir'])
+        styles = parent.ai.styles()
+        self.style = tk.StringVar(value=p['style'] if p['style'] in styles else styles[0])
+        self.ending = tk.StringVar(value=p['ending'])
+        self.category = tk.StringVar(value=channels.CATEGORIES[p['category']])
+        self.template = tk.StringVar(value=p.get('template', ''))
+        self.arabic, self.kids, self.ai = (tk.BooleanVar(value=p[k]) for k in ('arabic', 'kids', 'ai'))
+        rows = (('Channel name', self.name), ('Save scenes in', self.dir), ('Style', self.style), ('Closing line', self.ending),
+                ('YouTube category', self.category))
+        for r, (label, var) in enumerate(rows):
+            ttk.Label(f, text=tr(label)).grid(row=r * 2, column=0, sticky='w', pady=3)
+            if label in ('Style', 'YouTube category'):
+                i18n.Combo(f, var, styles if label == 'Style' else list(channels.CATEGORIES.values()), width=34).grid(row=r * 2, column=1, sticky='w', padx=8)
+            else: ttk.Entry(f, textvariable=var, width=44).grid(row=r * 2, column=1, sticky='we', padx=8)
+        ttk.Button(f, text=tr('Choose...'), command=self.choose).grid(row=2, column=2, sticky='w')
+        grey = dict(foreground='#888', wraplength=520, justify='left')
+        ttk.Label(f, text=tr('Write it exactly as on YouTube. Finished videos go to the folder of this name under Save to.'), **grey).grid(row=1, column=1, columnspan=2, sticky='w', padx=8)
+        ttk.Label(f, text=tr('Optional: the last sentence of every video, in English.'), **grey).grid(row=7, column=1, columnspan=2, sticky='w', padx=8)
+        ttk.Label(f, text=tr('Channel template')).grid(row=10, column=0, sticky='w', pady=3)
+        ttk.Entry(f, textvariable=self.template, width=44).grid(row=10, column=1, sticky='we', padx=8)
+        tb = ttk.Frame(f); tb.grid(row=10, column=2, sticky='w')
+        ttk.Button(tb, text=tr('Choose...'), command=self.choose_template).pack(side='left')
+        ttk.Button(tb, text=tr('Remove'), command=lambda: self.template.set('')).pack(side='left', padx=(6, 0))
+        ttk.Label(f, text=tr('Optional: a scene of your own (one .html file) that every video of this channel starts from.'), **grey).grid(row=11, column=1, columnspan=2, sticky='w', padx=8)
+        for r, (label, var) in enumerate((('Arabic subtitles too (.ar.srt)', self.arabic), ('Made for kids', self.kids),
+                                          ("Tell YouTube it has altered or synthetic (AI) content", self.ai)), start=12):
+            ttk.Checkbutton(f, text=tr(label), variable=var).grid(row=r, column=0, columnspan=3, sticky='w')
+        self.msg = ttk.Label(f, text='', foreground='#f85149', wraplength=640, justify='left'); self.msg.grid(row=15, column=0, columnspan=3, sticky='w', pady=(6, 0))
+        bt = ttk.Frame(f); bt.grid(row=16, column=0, columnspan=3, sticky='e', pady=(8, 0))
+        ttk.Button(bt, text=tr('Save'), style='Accent.TButton', command=self.save).pack(side='left')
+        ttk.Button(bt, text=tr('Cancel'), command=t.destroy).pack(side='left', padx=(6, 0))
+        t.bind('<Escape>', lambda e: t.destroy()); t.bind('<Return>', lambda e: self.save())
+        dark_titlebar(t, app.theme == 'dark')
+
+    def choose(self):
+        d = filedialog.askdirectory(parent=self.top, initialdir=self.dir.get() or os.path.expanduser('~'))
+        if d: self.dir.set(d)
+
+    def choose_template(self):
+        p = filedialog.askopenfilename(parent=self.top, filetypes=[('HTML', '*.html *.htm')])
+        if p: self.template.set(p)
+
+    def save(self):
+        problem = channels.name_problem(self.name.get(), self.parent.channels, self.old)
+        if problem:
+            self.msg.config(text={'empty': tr('Write the channel name.'), 'taken': tr('There is a channel with this name already.'),
+                                  'bad': tr('This name cannot be a folder name: avoid \\ / : * ? " < > |')}[problem])
+            return False
+        template = self.template.get().strip()
+        if template and not channel_templates.path(template):   # a file the user chose: checked, then copied
+            try: template = channel_templates.add(template)
+            except (ValueError, OSError) as e:
+                self.msg.config(text=tr('This file cannot be a channel template: {0}', e)); return False
+        profile = channels.clean(dict(name=self.name.get(), dir=self.dir.get().strip(), style=self.style.get(), ending=self.ending.get(),
+                                      arabic=self.arabic.get(), kids=self.kids.get(), ai=self.ai.get(), template=template,
+                                      category=next(k for k, v in channels.CATEGORIES.items() if v == self.category.get())))
+        self.top.destroy(); self.parent.save_channel(profile, self.old)
+        return True
 
 
 class CloudDialog:

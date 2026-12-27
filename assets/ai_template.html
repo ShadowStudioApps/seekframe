@@ -1,13 +1,14 @@
 <!doctype html><html><head><meta charset="utf-8"><title>TITLE</title>
 <!-- Shadow scene template (3.19, "New video"): a working starting point that already follows the scene contract.
      Keep: canvas#c, get('w') / get('h'), window.DURATION, a PURE window.seek(t), window.SOUND + window.STYLE_SOUND,
-     window.__ready = true at the end, no autoplay with ?render=1, the seeded rand() (never Math.random / Date.now). -->
+     window.__ready = true at the end, no autoplay with ?render=1, the seeded rand() (never Math.random / Date.now).
+     Never name a top-level const / let / class top, window, document or location: the whole script would not run. -->
 <style>html,body{margin:0;background:#000;overflow:hidden}canvas{display:block}</style></head>
 <body><canvas id="c"></canvas>
 <script>
 const get = (k) => new URLSearchParams(location.search).get(k);
 const W = +get('w') || 1920, H = +get('h') || Math.round(W * 9 / 16);
-const PORTRAIT = H > W;                       // 9:16 Short: lay out vertically, bigger text, keep the bottom 25% calm
+const PORTRAIT = H > W;                       // 9:16 Short: lay out vertically, bigger text (captions: see CAP)
 const U = Math.min(W, H) / 1080;              // 1 unit = 1 px at 1080p: sizes scale with the video
 const c = document.getElementById('c'); c.width = W; c.height = H;
 const g = c.getContext('2d');
@@ -24,6 +25,42 @@ const R = rng(7); const STARS = Array.from({ length: 120 }, () => [R(), R(), R()
 function text(s, x, y, size, color = '#fff', align = 'center', weight = 700) {
   g.font = `${weight} ${Math.round(size * U)}px "Segoe UI", system-ui, sans-serif`; g.fillStyle = color; g.textAlign = align;
   g.textBaseline = 'middle'; g.fillText(s, x, y);
+}
+
+// ---- layout + drawing kit (use it: it keeps text readable and out of the captions) -----------------------------------
+const CAP = PORTRAIT ? [0.66 * H, 0.74 * H] : [0.82 * H, 0.94 * H];       // Seekframe draws the narration captions here
+const STAGE = PORTRAIT ? { x: 0.05 * W, y: 0.22 * H, w: 0.90 * W, h: 0.42 * H }          // the subject; titles go above it
+                       : { x: 0.05 * W, y: 0.20 * H, w: 0.90 * W, h: 0.60 * H };
+const pop = (t, a, d = 0.45) => { const k = clamp((t - a) / d) - 1; return t <= a ? 0 : 1 + 2.7 * k * k * k + 1.7 * k * k; };  // 0 -> 1, a small overshoot
+function lines(s, maxW, size, weight = 800) {             // s wrapped to maxW pixels
+  g.font = `${weight} ${Math.round(size * U)}px "Segoe UI", system-ui, sans-serif`;
+  const out = [''];
+  for (const w of String(s).split(' ')) {
+    const next = out[out.length - 1] ? out[out.length - 1] + ' ' + w : w;
+    if (out[out.length - 1] && g.measureText(next).width > maxW) out.push(w); else out[out.length - 1] = next;
+  }
+  return out;
+}
+function label(s, x, y, size = 50, { color = '#fff', plate = 'rgba(8,12,28,0.72)', maxW = 0.86 * W, alpha = 1 } = {}) {
+  if (alpha <= 0) return;                                  // wrapped text on a rounded plate, centred on (x, y)
+  const ls = lines(s, maxW, size), lh = size * 1.18 * U, wide = Math.max(...ls.map((l) => g.measureText(l).width));
+  g.save(); g.globalAlpha *= clamp(alpha);
+  if (plate) { const px = size * 0.55 * U, py = size * 0.28 * U; g.fillStyle = plate; g.beginPath();
+    g.roundRect(x - wide / 2 - px, y - (ls.length * lh) / 2 - py, wide + 2 * px, ls.length * lh + 2 * py, size * 0.45 * U); g.fill(); }
+  ls.forEach((l, i) => text(l, x, y + (i - (ls.length - 1) / 2) * lh, size, color, 'center', 800));
+  g.restore();
+}
+function arrow(x0, y0, x1, y1, k = 1, color = '#ffd23f', width = 10) {     // grows from (x0, y0) as k goes 0 -> 1
+  k = clamp(k); if (!k) return;
+  const x = x0 + (x1 - x0) * k, y = y0 + (y1 - y0) * k, a = Math.atan2(y1 - y0, x1 - x0), h = width * 2.6 * U;
+  g.save(); g.strokeStyle = g.fillStyle = color; g.lineWidth = width * U; g.lineCap = 'round';
+  g.beginPath(); g.moveTo(x0, y0); g.lineTo(x - Math.cos(a) * h * 0.6, y - Math.sin(a) * h * 0.6); g.stroke();
+  g.beginPath(); g.moveTo(x, y); g.lineTo(x - h * Math.cos(a - 0.5), y - h * Math.sin(a - 0.5));
+  g.lineTo(x - h * Math.cos(a + 0.5), y - h * Math.sin(a + 0.5)); g.closePath(); g.fill(); g.restore();
+}
+function glow(x, y, r, color, alpha = 0.8) {               // color as 'r,g,b'
+  const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, `rgba(${color},${alpha})`); gr.addColorStop(1, `rgba(${color},0)`);
+  g.fillStyle = gr; g.fillRect(x - r, y - r, 2 * r, 2 * r);
 }
 
 // ---- the picture: everything is a function of t only -----------------------------------------------------------------
@@ -51,7 +88,28 @@ window.SOUND = {
   },
   live() { return () => {}; },
 };
-window.STYLE_SOUND = (k) => {                               // a slow pad: two chords, quieter under a voice
+// Sound effects: [seconds, 'pop' | 'ding' | 'whoosh' | 'tick'], the SAME times the picture uses. Keep them sparse.
+const SFX = [];                                             // e.g. [[1.2, 'pop'], [6.0, 'whoosh']]
+function effects(k) {
+  if (!SFX.length) return;
+  const ctx = k.ctx, out = ctx.createGain(); out.gain.value = k.voiceover ? 0.6 : 1; out.connect(ctx.destination);
+  const noise = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * 0.5), ctx.sampleRate), N = noise.getChannelData(0), r = rng(11);
+  for (let i = 0; i < N.length; i++) N[i] = r() * 2 - 1;     // seeded: the same sound every render
+  const env = (t, peak, len) => { const v = ctx.createGain(); v.gain.setValueAtTime(0, t); v.gain.linearRampToValueAtTime(peak, t + 0.012);
+    v.gain.exponentialRampToValueAtTime(0.0001, t + len); v.connect(out); return v; };
+  const tone = (t, f0, f1, peak, len) => { const o = ctx.createOscillator(); o.frequency.setValueAtTime(f0, t);
+    o.frequency.exponentialRampToValueAtTime(f1, t + len); o.connect(env(t, peak, len)); o.start(t); o.stop(t + len); };
+  for (const [at, kind] of SFX) {
+    const t = Math.max(0, at); if (!(t < window.DURATION)) continue;
+    if (kind === 'pop') tone(t, 420, 900, 0.14, 0.11);
+    else if (kind === 'tick') tone(t, 2100, 1700, 0.06, 0.04);
+    else if (kind === 'ding') { tone(t, 880, 880, 0.09, 0.6); tone(t, 1318.5, 1318.5, 0.06, 0.5); }
+    else if (kind === 'whoosh') { const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(); s.buffer = noise;
+      f.type = 'bandpass'; f.Q.value = 1.4; f.frequency.setValueAtTime(350, t); f.frequency.exponentialRampToValueAtTime(2600, t + 0.36);
+      s.connect(f).connect(env(t, 0.22, 0.42)); s.start(t); s.stop(t + 0.45); }
+  }
+}
+window.STYLE_SOUND = (k) => {                               // a slow pad: two chords, quieter under a voice, + the effects
   const ctx = k.ctx, out = ctx.createGain(); out.gain.value = k.voiceover ? 0.035 : 0.12; out.connect(ctx.destination);
   const chords = [[220, 277.2, 329.6], [196, 246.9, 293.7]], D = window.DURATION;
   for (let i = 0, t = 0; t < D; i++, t += 4) for (const f of chords[i % 2]) {
@@ -59,6 +117,7 @@ window.STYLE_SOUND = (k) => {                               // a slow pad: two c
     v.gain.setValueAtTime(0, t); v.gain.linearRampToValueAtTime(0.3, t + 1); v.gain.linearRampToValueAtTime(0, Math.min(D, t + 4.2));
     o.connect(v).connect(out); o.start(t); o.stop(Math.min(D, t + 4.3));
   }
+  effects(k);
 };
 
 if (!get('render')) {                                      // a plain browser preview plays it; Shadow (?render=1) calls seek(t)

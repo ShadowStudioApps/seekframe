@@ -227,19 +227,69 @@ Seekframe checks each scene and asks what to do with scenes that do not (they wo
 ## Smart Seekframe (AI)
 
 Seekframe can hand work to Claude through **your Claude subscription** and the installed Claude Code (the same as the
-Assistant panel; it refuses API keys, so nothing is billed per use). Claude can read files, and it can change only the
-one file a job is about. It cannot run programs or open web pages.
+Assistant panel; it refuses API keys, so nothing is billed per use). Claude can read files (in *New video*: only the new video's folder and
+the style's skill folder), and it can change only the one file a job is about. It cannot run programs or open web pages.
 
 <img src="screenshot_ai_new.png" alt="New video (AI)" width="49%"> <img src="screenshot_ai_fix.png" alt="AI... Fix the scene" width="49%">
 
 **New video (AI)...** (top bar)
-1. Write the idea in any language, and pick a **Style** and a **Length**.
+1. Write the idea in any language, and pick a **Style** and a **Length**. To teach it your own way of making videos,
+   press **Add skill...** and choose a skill folder (it has a `SKILL.md`): it joins the *Style* list. Seekframe keeps a copy
+   of that file only and sends its text with your request; scripts in the folder are not run. Add only skills you trust.
 2. Keep **English voice + word captions** on if it is available (it needs Kokoro installed on this PC; without it the video
    gets a music bed and titles instead).
 3. Press **Make the video**. Claude writes the narration, Seekframe makes the voice and the word timings, Claude builds the
    scene to follow the words, and Seekframe checks it (scene rules + frames in 16:9 and 9:16). Anything wrong goes back to
    Claude, up to three times. A 30-second video took about 8 minutes in a test.
+   While it works, a line shows the step (*Step 3 of 5: Building the scene*), how far it is and about how long is left.
+   The time is learnt from your own videos: a length or AI you have not used yet shows the step only.
 4. The scene is added to the queue with its voice attached. Check frames, then Render.
+
+**Channel** (optional). *Add channel...* keeps one channel's choices: its name exactly as on YouTube, the folder for its
+scenes, the style, a closing line, the YouTube category, *Arabic subtitles too*, *Made for kids* and the AI-content answer for
+YouTube. With a
+channel chosen, Seekframe writes `metadata.txt` next to the scene (title, description and tags for the video and its Short,
+plus `CHANNEL:`), so the render goes to `<Save to>\<channel>\<video>\` and the upload window is already filled in. It is
+written by the AI from the narration: read it before you publish. No publishing date is set.
+
+A channel video also gets:
+- **3 thumbnails** (`<name>_thumb_v1.jpg` ... `v3`), drawn by the scene itself. `metadata.txt` names the first; to use another,
+  change the `THUMBNAIL:` line or pick it on YouTube. Look at them: Seekframe catches blank, repeated and cut-off ones, not
+  weak ones.
+- **A Short**, when the video is voiced and longer than about 70 seconds: the AI chooses the hook, the answer and the ending (30 to
+  50 seconds of whole sentences), Seekframe cuts voice, captions, sound and Arabic subtitles to match and adds
+  `<name>-short.html` to the queue. It renders as `<name>_shorts.mp4`. Watch the joins before publishing: the picture jumps
+  from one part to the next, and a sentence that leans on a cut one can sound odd. Do not also render the full scene as 9:16:
+  it would use the same name.
+- **Your own template** (optional, *Channel template* in the channel): one `.html` scene that follows the scene contract
+  (`assets/ai_template.html` is a good start), up to 200,000 characters, no local files. Seekframe fills `{{TITLE}}`,
+  `{{WORDS_URL}}` (the narration's `words.json`) and `{{DURATION}}`, and the AI draws the video inside it. The lines from
+  one holding `SEEKFRAME-LOCK name` to the one holding `SEEKFRAME-END name` are put back after every AI change:
+
+  ```js
+  // SEEKFRAME-LOCK presenter
+  function presenter(t) { /* your host, logo or frame */ }
+  const own = window.seek; window.seek = (t) => { own(t); presenter(t); };
+  // SEEKFRAME-END presenter
+  ```
+
+  The template needs `window.seek` and `window.SOUND` set as the page loads (not only after a download) for the Short to be
+  cut, and `drawThumb(n)` is asked of the AI as for the built-in one.
+
+With **Second look** on (the default) the AI also re-reads its narration before the voice is made, and a second reviewer
+looks at frames of the finished scene (captions included, 16:9 and 9:16) and the scene is improved from what it finds.
+It usually improves the video, but the whole job can take two to four times as long (in two 30-second tests: about 17
+minutes instead of 4 to 7) and uses more of your AI plan. Its remarks, and any facts the AI is
+not sure of, are shown in the window: check those before publishing.
+
+With **Check the facts on the web** on (the default, for videos with a voice) the AI searches the internet for the claims
+in the narration before the voice is made. What is wrong is corrected and listed with its source; what it could not confirm
+is softened or listed. That step can only search, and is given nothing but the narration. It works with Claude, ChatGPT and
+Grok; with Gemini, or if the search fails, the window says the facts were not checked. A search is not a guarantee: read
+the narration before publishing.
+
+Before writing the scene the AI writes a short shot plan (`<name>.plan.txt`): what each few seconds show and how they hand
+over. The scene also gets small sound effects in step with the picture.
 Each idea gets its own folder under *Save scenes in* (default `Videos\Seekframe scenes`); nothing is overwritten.
 
 **AI...** (under the table, one row selected)

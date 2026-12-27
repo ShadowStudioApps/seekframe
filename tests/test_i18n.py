@@ -29,8 +29,8 @@ for fn in ('app.py', 'dialogs.py', 'schedule_page.py'):
         if isinstance(n, ast.Call) and getattr(n.func, 'id', '') == 'tr' and n.args and isinstance(n.args[0], ast.Constant): ids.add(n.args[0].value)
 BRAND = {'Seekframe', 'Seekframe v{0}', 'Seekframe - {0}', 'YouTube'}
 # 3.28 sidebar / page labels reach tr() through a variable: check them too
-import releases, dialogs, schedule_page   # 3.59: texts that reach tr() through variables
-DYNAMIC = set(releases.TEXTS.values()) | set(releases.STATES.values()) | set(schedule_page.DAYS) | set(dialogs.YouTubeDialog.ISSUES.values())
+import releases, dialogs, schedule_page, job_progress   # 3.59: texts that reach tr() through variables
+DYNAMIC = set(releases.TEXTS.values()) | set(releases.STATES.values()) | set(schedule_page.DAYS) | set(dialogs.YouTubeDialog.ISSUES.values()) | set(job_progress.LABELS.values())
 NAV = {'Schedule', 'Claude Code', 'Seekframe set up for Claude', 'Connected now', 'Queue', 'New video', 'AI tools', 'Settings', 'About', 'GitHub page', 'User guide', "What's new", 'Report a problem', 'Privacy policy', 'Shadow Studio', 'by Shadow Studio'}
 slots = lambda s: sorted(re.findall(r'\{\d*\}', s))
 for code, d in sorted(LOC.items()):

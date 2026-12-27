@@ -85,6 +85,7 @@ WORDS = os.path.join(ROOT_TMP, 'words.json')
 with open(WORDS, 'w', encoding='utf-8') as fh: json.dump({'words': [{'w': 'Hello', 's': 0.1, 'e': 0.4}]}, fh)
 def temps(): return sorted(f for f in os.listdir(scenes_dir) if f.startswith('.shadow_narr_'))
 
+app.CFG = os.path.join(ROOT_TMP, 'settings.json')   # 3.60: never the owner's ~/.shadow_renderer.json
 a = app.App(); a.withdraw()
 a.open_when_done.set(False); a.skip_done.set(False); a.notify.set(False)   # Q12 expects _2; no toasts from tests
 a.folder_choice.set(app.FOLDER_NONE)   # the Q checks below look at <out>\<scene>\ (Folder = Auto is checked in test_queue_logic / test_mcp_server)

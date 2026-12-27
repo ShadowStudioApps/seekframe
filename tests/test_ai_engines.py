@@ -59,7 +59,13 @@ try:
     check('E1 Codex: a file it may not change is left alone', open(os.path.join(job, 'notes.txt')).read() == 'The sea is salty.\n')
     check('E1 Codex: the summary comes back without the file blocks', r['text'].startswith('Wrote the script') and '=== FILE' not in r['text'], r['text'])
     a = sent['args']
-    check('E1 Codex: no shell, read-only sandbox, no user config (no MCP servers)', all(x in a for x in ('--disable', 'shell_tool', '--ignore-user-config', 'read-only', '--json')), a)
+    check('E1 Codex: no shell, read-only sandbox, no user config (no MCP servers)', all(x in a for x in ('features.shell_tool=false', '--ignore-user-config', 'read-only', '--json')), a)
+    check('E1 Codex: no connected apps, browser, picture reader or web search',
+          all(f'features.{x}=false' in a for x in ('apps', 'plugins', 'browser_use', 'computer_use', 'view_image')) and 'web_search="disabled"' in a, a)
+    gm = ai.GeminiTask(job, ['first.txt'])
+    open(gm._policy_file(), encoding='utf-8').read(); gm.edit_files = ['second.html']
+    policy = open(gm._policy_file(), encoding='utf-8').read()
+    check('E1 Gemini: the permission file follows the job (the second file of one task was refused)', 'second' in policy and 'first' not in policy, policy[:200])
     check('E1 Codex: the files the prompt names are pasted in, images go as --image',
           'The sea is salty.' in sent['prompt'] and 'BRIGHT GUIDE' in sent['prompt'] and any(x.startswith('--image=') and x.endswith('sheet.jpg') for x in a), a)
     check('E1 Codex: thread id kept', t.session_id == 'th-1')
@@ -67,6 +73,27 @@ try:
     check('E1 Codex: the next round resumes the same thread', a2[a2.index('exec') + 1:a2.index('exec') + 3] == ['resume', 'th-1'], a2)
     s, w_ = ai.take_files('x\n=== FILE: ../evil.txt ===\n```\nno\n```\n', job, ['evil.txt'])
     check('E1 take_files never writes outside the job folder', not os.path.exists(os.path.join(TMP, 'evil.txt')))
+    old = os.path.join(TMP, 'old_codex.py')   # a Codex that does not know one of the names: it refuses to start
+    open(old, 'w', encoding='utf-8').write('''import sys, json
+if 'features.computer_use=false' in sys.argv:
+    sys.stderr.write('Error: unknown configuration field `features.computer_use` for -c/--config.\\n'); sys.exit(1)
+if 'features.apps=false' not in sys.argv: sys.exit(3)
+sys.stdin.read()
+print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': 'ran'}}))
+''')
+    o = ai.CodexTask(job, [], exe=[sys.executable, old], ready=ok_ready)
+    res = o.ask('hello')
+    check('E1 Codex: a feature name this Codex lacks is left out, the others stay off', res['ok'] and res['text'] == 'ran' and o.unknown == {'computer_use'}, (res, o.unknown))
+    open(old, 'w', encoding='utf-8').write('''import sys
+sys.stderr.write('Error: unknown configuration field `features.apps` for -c/--config.\\n'); sys.exit(1)
+''')
+    o = ai.CodexTask(job, [], exe=[sys.executable, old], ready=ok_ready); res = o.ask('hello')
+    check('E1 Codex: never run without "apps" switched off', not res['ok'] and not o.unknown, res)
+    gk = ai.GrokTask(job, ['script.txt'], exe=['grok']); gk.prompt_file = 'p.txt'
+    for web in (False, True):
+        gk.web = web; a = gk.args()
+        pair = lambda k, v: any(a[i] == k and a[i + 1] == v for i in range(len(a) - 1))
+        check(f'E2 Grok: no MCP tools ({"web" if web else "normal"} run)', pair('--disallowed-tools', 'use_tool,search_tool') and pair('--deny', 'MCPTool'), a)
     # E2 Grok
     ev = []
     g = ai.GrokTask(job, ['script.txt'], on_event=lambda *e: ev.append(e), exe=[sys.executable, FAKE_GROK], ready=ok_ready)
@@ -76,7 +103,7 @@ try:
     check('E2 Grok: a refused edit is reported', r['denials'] == ['search_replace: notes.txt'], r['denials'])
     allows = [ga[i + 1] for i, x in enumerate(ga) if x == '--allow']
     check('E2 Grok: only the job file may be edited, MCP tools denied, no web, dontAsk',
-          allows == ['search_replace(script.txt)'] and ['--deny', 'use_tool'] == ga[ga.index('--deny'):ga.index('--deny') + 2]
+          allows == ['search_replace(script.txt)'] and ['--deny', 'MCPTool'] == ga[ga.index('--deny'):ga.index('--deny') + 2]
           and '--disable-web-search' in ga and ga[ga.index('--permission-mode') + 1] == 'dontAsk' and 'run_terminal_command' not in ','.join(ga), ga)
     g.ask('again'); ga2 = json.load(open(os.path.join(TMP, 'grok_args.json')))
     check('E2 Grok: the next round resumes the session', ga2[ga2.index('-r') + 1] == 'gs-1' if '-r' in ga2 else False, ga2)

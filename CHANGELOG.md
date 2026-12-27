@@ -3,6 +3,45 @@
 Every release is on the [Releases](../../releases) page with its `Seekframe-<version>-Setup.exe`. Installed copies update
 themselves: Seekframe shows **Update to vX.Y** when a new release is out.
 
+## 3.60
+- **Channels in *New video (AI)***: add your channel once (name, folder for its scenes, style, closing line). Choosing it
+  puts the video in the channel's folder, writes `metadata.txt` (title, description, tags, `CHANNEL:`) for the video and its
+  Short, and, if you turn it on, Arabic subtitles (`.ar.srt`) timed to the voice. It adds one AI step at the end. It never
+  sets a publishing date: you choose that when you upload. Each channel also keeps its YouTube category.
+  *AI... > Write YouTube text* now keeps a channel video's channel and answers.
+- **The whole package for a channel video**: 3 thumbnails to choose from (drawn by the scene, checked, the first one named
+  in `metadata.txt`), and for a video longer than about 70 seconds a cut **Short** of 30 to 50 seconds (hook, answer, ending) with
+  its own captions and subtitles, added to the queue beside the full video.
+- **Channel template** (optional): your own scene that every video of a channel starts from. Parts you lock, such as a
+  presenter, are put back whatever the AI does.
+- **Better videos from *New video (AI)***: every job now follows built-in craft guides (hook and story, how to draw it,
+  text sizes, both formats), the scene template has a drawing kit, and the AI is told exactly where the captions go (in
+  Shorts they could cover the drawing).
+- **Facts checked on the web** (on by default, with a voice): before the voice is made, the AI searches the internet for the
+  claims in the narration, corrects what is wrong and shows each correction with its source. That one step can only search:
+  it gets no file of yours. Claude, ChatGPT and Grok; not Gemini yet, and the window then says nothing was checked.
+- **A shot plan first**: before the scene is written the AI plans, beat by beat, what is on screen and how it turns into
+  the next (`<name>.plan.txt`, in the video's folder).
+- **Sound effects** in step with the picture (pop, ding, whoosh, tick), on top of the soft music; a broken sound is now
+  found while the video is made, not at Render.
+- Craft guides: a wrong guess is shown and broken, the answer lands near the end, the words on screen do not repeat the
+  voice, and the video ends on its opening picture.
+- ChatGPT and Grok jobs now run with fewer tools, and a Gemini job that writes a second file is no longer refused.
+- A scene that cannot even start is now reported after about 15 seconds per format instead of 2 minutes (Check
+  frames, and each round of New video), and the AI is told which names make that happen.
+- **Second look** (on by default, slower): the narration is checked again before the voice is made; then a second AI
+  reviewer judges frames of the video as the viewer will see them, and the scene is improved from that list.
+- **New video (AI)** says which step it is on (*Step 3 of 5: Building the scene*), with a bar, the percentage and the time
+  left. The time comes from measured runs; a length or AI never timed shows the step only and is learnt from the first
+  video. A long silence from the AI is named, so a stuck job is visible.
+- **Check frames** now names text that is too small on a phone, cut off, under the captions or drawn over other text.
+- **Captions**: words no longer touch the highlighted word, and a long line shrinks to fit a Short.
+- **Skills in New video (AI)**: *Add skill...* takes a skill folder (with a `SKILL.md`) and lists it under *Style*; the AI
+  follows its instructions, whichever AI you chose. Only the text is used: scripts in a skill are never run.
+  *Remove skill* deletes Seekframe's copy, never your folder.
+- The built-in styles now also find a matching Claude skill inside installed Claude plugins.
+- *New video (AI)* with Claude: it can open files only in the new video's folder and the style's skill folder.
+
 ## 3.59
 - **Schedule** (new page in the sidebar): every signed-in channel on one calendar - public and scheduled videos, the next
   free times in each channel's own rhythm, problems (two videos in one slot, a Short before its full video, copies, a video
